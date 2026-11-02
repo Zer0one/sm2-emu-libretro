@@ -109,3 +109,17 @@ Normal installed macOS core: `sm2_libretro.dylib`, SHA-256
 Installation uses an atomic replacement and source/destination hash check;
 configuration and personal saves remain unchanged. No replaced-binary backup
 or dev copy is retained. No commit, push or release was performed.
+
+## Release CI Follow-Up
+
+The initial `v0.9.56.0` tag published no release: Linux x86_64 caught GCC's
+inline floor producing -0 for positive fractional inputs under host FE_DOWNWARD.
+A minimal GCC 12.2/Linux reproducer confirmed the cause; explicit copysign on
+floor/ceil/trunc fixes it under optimization and LTO without changing host fenv.
+The full opcode check now prints the failing mode/input/bit pattern if needed.
+Windows stopped in the Super GT check before its first log: its two Model2B
+instances require 2,374,176 bytes on the main stack. The fixture now allocates
+them on the heap; the actual core already creates machines on the heap.
+Candidate 0.9.56.1 preserves the first tag and reruns the same platform gates.
+The earlier deployment hash describes the integration-stage binary; the release
+installation record is under `build-release-0.9.56.1/`.

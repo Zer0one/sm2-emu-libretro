@@ -61,8 +61,9 @@ Do not claim runtime input/audio correctness from a successful build.
 
 ## Local RetroArch Deployment
 
-For now, deploy local builds only to `sm2_libretro.dylib` in the configured
-RetroArch cores directory. The user removed `sm2_dev_libretro.dylib` and its
+Deploy local builds to the normal `sm2_libretro.dylib` and update its matching
+`sm2_libretro.info` in the configured RetroArch cores directory so binary and
+metadata stay aligned. The user removed `sm2_dev_libretro.dylib` and its
 matching core-info file on 2026-10-10. Do not recreate or update the dev copy
 unless the user explicitly asks to restore it. Older reports mentioning two
 installed copies describe the previous setup.

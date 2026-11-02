@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 #include "hw/model2b.h"
 #include <cstdio>
+#include <memory>
 #include <stdexcept>
 #include <vector>
 
@@ -32,7 +33,9 @@ int main()
     game.analog[2].control = rom::AnalogControl::Brake;
     rom::RomSet roms;
     roms.add("maincpu", std::vector<u8>(0x200000));
-    hw::Model2B machine;
+    // Keep the two large SHARC machines off the default Windows main stack.
+    auto machine_storage = std::make_unique<hw::Model2B>();
+    auto& machine = *machine_storage;
     check(machine.init(game, std::move(roms)), "Model 2B initializes");
 
     auto nvram = machine.backup_ram();
@@ -61,7 +64,8 @@ int main()
     game.title = "Other Model 2B pedal check";
     rom::RomSet other_roms;
     other_roms.add("maincpu", std::vector<u8>(0x200000));
-    hw::Model2B other;
+    auto other_storage = std::make_unique<hw::Model2B>();
+    auto& other = *other_storage;
     check(other.init(game, std::move(other_roms)), "Other Model 2B game initializes");
     check(pedal(other, 1, 0x00) == 0x00 && pedal(other, 2, 0x80) == 0x80,
           "Other Model 2B pedals retain their existing I/O bytes");

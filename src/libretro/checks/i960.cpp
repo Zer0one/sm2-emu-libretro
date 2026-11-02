@@ -184,6 +184,9 @@ int main() {
                             else if (op == 1) bits = std::bit_cast<u64>(expected);
                             else if (op == 2) bits = u32(s32(expected));
                             else bits = std::bit_cast<u64>(s64(expected));
+                            if (result != bits) std::fprintf(stderr,
+                                "round mismatch: op=%u guest=%u host=%d input=%a got=%016llx expected=%016llx\n",
+                                op,mode,host,item.value,static_cast<unsigned long long>(result),static_cast<unsigned long long>(bits));
                             check(result == bits, "All four opcodes honor the guest mode, including signed zero and Intel ties");
                             check(std::fegetround() == host, "i960 rounding must not change the host/frontend rounding mode");
                             ++tested;

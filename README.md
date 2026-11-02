@@ -173,12 +173,12 @@ Slave exposes none of these four switches. See the
 See [Manx TT cabinet audio](Docs/MANX_TT_CABINET_AUDIO_2026-10-10.md),
 [GPU integration](GPU.md) and the [roadmap](PORTING_PLAN.md) for details.
 
-## Latest Update — 0.9.56.0
+## Latest Update — 0.9.56.1
 
-Reconciles upstream **0.9.56**, port revision **0**. Includes all completed
+Reconciles upstream **0.9.56**, port revision **1**. Includes all completed
 changes since 0.9.51.2 while preserving the port extensions described above,
 including Power Sled standalone/Relay functionality. See the
-[release notes](Docs/RELEASE_NOTES_0.9.56.0.md) for compatibility and validation.
+[release notes](Docs/RELEASE_NOTES_0.9.56.1.md) for compatibility and validation.
 
 - **Upstream 0.9.56 reconciliation:** integrated i960 polling-loop acceleration,
   SHARC instruction caching, parallel Software tile composition, geometry/palette

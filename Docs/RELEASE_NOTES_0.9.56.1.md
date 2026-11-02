@@ -1,9 +1,18 @@
-# SM2-Emu Libretro 0.9.56.0
+# SM2-Emu Libretro 0.9.56.1
 
-Reconciles upstream **0.9.56** plus port revision **0**, through
+Reconciles upstream **0.9.56** plus port revision **1**, through
 `cf83971ce1ca570d344e82f788a19d75daff2340`. The historical full-source import
 remains 0.9.13. Applicable changes after the previous review are accounted for
 in [the integration report](UPSTREAM_0.9.56_INTEGRATION_2026-11-02.md).
+
+## Release Portability Follow-Up
+
+The first tag attempt, `v0.9.56.0`, remains intact and published no release.
+Its CI found a GCC signed-zero mismatch in the i960 floor mode and Windows
+stack exhaustion in the two-machine Super GT test. This revision enforces the
+operand sign in every guest rounding mode while preserving the host fenv,
+and allocates the test machines on the heap. It retains all checks and adds
+failure-case diagnostics. No change to SRAM or the Save State format.
 
 ## Changes Since 0.9.51.2
 

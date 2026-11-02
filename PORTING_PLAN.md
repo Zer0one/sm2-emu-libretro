@@ -938,11 +938,18 @@ interchange file.
 
 ## 9. Upstream Integration Candidates
 
-Publication update — 2026-11-02: release **0.9.56.0** follows reconciled upstream
-0.9.56 plus port revision 0. Runtime, core-info, engine project version and
+Publication update — 2026-11-02: release **0.9.56.1** follows reconciled upstream
+0.9.56 plus port revision 1. Runtime, core-info, engine project version and
 GitHub overview are aligned. Platform artifacts and source are published by
 the tagged CI workflow; their build/package checks are the release gate.
-Addon update handoff: `Docs/ADDON_CORE_UPDATE_0.9.56.0.md`.
+Addon update handoff: `Docs/ADDON_CORE_UPDATE_0.9.56.1.md`.
+
+CI follow-up: `v0.9.56.0` published no release and its tag is retained.
+GCC's floor implementation can produce negative zero for positive fractions
+under host FE_DOWNWARD; explicit operand-sign preservation fixes all guest
+rounding modes without changing host fenv. The two-machine Super GT fixture
+now allocates its 2.37 MB of machine state on the heap for Windows. Revised
+candidate: **0.9.56.1**; the same five-platform release gates remain mandatory.
 
 ### Review And Integration — 2026-11-02 (Upstream 0.9.56)
 

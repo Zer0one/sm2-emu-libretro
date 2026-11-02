@@ -540,9 +540,11 @@ double I960::round_to_int(double val)
 		// values and the sign when a negative input rounds to zero.
 		return std::isfinite(val)
 			? std::copysign(val - std::remainder(val, 1.0), val) : val;
-	case 1: return floor(val);
-	case 2: return ceil(val);
-	default: return trunc(val);
+	// GCC may synthesize -0 for floor(+fraction) under host FE_DOWNWARD.
+	// Enforce the operand sign in every guest mode without changing host fenv.
+	case 1: return std::copysign(std::floor(val), val);
+	case 2: return std::copysign(std::ceil(val), val);
+	default: return std::copysign(std::trunc(val), val);
 	}
 }
 
