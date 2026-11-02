@@ -60,3 +60,8 @@ if(SM2_LTO)
 else()
     message(STATUS "  LTO             : off (toolchain flags inherited as-is)")
 endif()
+
+# Match upstream CPU rasterization across ARM/x86: do not fuse multiply-add.
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    add_compile_options(-ffp-contract=off)
+endif()

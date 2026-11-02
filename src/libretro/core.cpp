@@ -1062,8 +1062,6 @@ bool retro_load_game(const retro_game_info* game)
         if (!next->power_sled_audio.notice().empty())
             message(RETRO_LOG_INFO, next->power_sled_audio.notice().c_str());
         next->manxtt_audio.prepare(database, game->path, next->game.name, *next->machine);
-        next->machine->set_i960_round_nearest_even(
-            libretro::i960_round_nearest_even_enabled());
         next->machine->sound_board().set_audio_balance_enabled(
             libretro::audio_balance_enabled());
         next->machine->sound_board().set_output_low_pass_enabled(

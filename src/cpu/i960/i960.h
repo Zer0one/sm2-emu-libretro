@@ -133,10 +133,6 @@ public:
         m_fetch[index & 1] = FetchWindow{start, limit, base};
     }
 
-    /// Select Intel's documented ties-to-even result for rounding mode 00.
-    /// Disabled preserves the current upstream SM2-Emu/MAME behaviour.
-    void set_round_nearest_even(bool enabled) { m_round_nearest_even = enabled; }
-
     /// True once a Fault has been caught. The core will not execute further.
     [[nodiscard]] bool faulted() const { return m_faulted; }
     [[nodiscard]] const std::string& fault_message() const { return m_fault_message; }
@@ -165,6 +161,7 @@ public:
     using TraceHook = void (*)(void* context, u32 ip, u32 opcode);
     void set_trace_hook(TraceHook hook, void* context)
     {
+        spin_reset();
         m_trace_hook    = hook;
         m_trace_context = context;
     }
@@ -193,7 +190,6 @@ private:
     bool        m_halted  = false;
     bool        m_end_slice = false;
     bool        m_faulted = false;
-    bool        m_round_nearest_even = false;
     std::string m_fault_message;
 
     Bus* m_bus = nullptr;
@@ -295,6 +291,35 @@ private:
     void   do_call(u32 adr, int type, u32 stack);
     void   do_ret_0();
     void   do_ret();
+
+    // -- spin loops ---------------------------------------------------------
+
+    /// A loop that only polls stable addresses and counts is skipped to the
+    /// end of the slice in whole iterations, once one has been timed.
+    struct SpinLoop {
+        u32  head         = ~0u;
+        u32  tail         = 0;
+        bool valid        = false;
+        s32  icount       = 0;  ///< m_icount at the previous visit to head
+        u64  instructions = 0;  ///< m_instruction_count then
+        s32  cycles       = 0;  ///< one iteration's cost, once timed
+        u32  length       = 0;  ///< instructions per iteration
+        u32  counters     = 0;
+        u8   counter[4]{};
+        s32  delta[4]{};
+        u32  value[4]{};  ///< each counter then
+    };
+    SpinLoop m_spin;
+    static constexpr u32 kSpinBytes = 32;
+    u64 m_slice_start = 0;  ///< m_instruction_count when run() was entered
+
+    /// spin_analyse() verdicts for loops in main ROM, which cannot change.
+    SpinLoop m_spin_cache[64];
+
+    // Derived analysis must not survive reset, restored code or trace changes.
+    void spin_reset() { m_spin = SpinLoop{}; for (auto& entry : m_spin_cache) entry = SpinLoop{}; m_slice_start = 0; }
+    void spin_visit();
+    bool spin_analyse(u32 head, u32 tail);
 };
 
 }  // namespace sm2::cpu::i960

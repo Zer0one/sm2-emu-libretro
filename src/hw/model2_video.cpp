@@ -53,6 +53,7 @@ Model2Video::Model2Video()
     , m_gamma(256, 0)
     , m_below(static_cast<usize>(kWidth) * kHeight, 0)
     , m_above(static_cast<usize>(kWidth) * kHeight, 0)
+    , m_front(static_cast<usize>(kWidth) * kHeight, 0)
 {
     // Black at 40, higher crushes shadow detail.
     for (u32 index = 0; index < 256; ++index) {
@@ -128,9 +129,17 @@ void Model2Video::refresh_pens()
         return;
     }
 
+    u8 red[32], green[32], blue[32];
+    for (u32 level = 0; level < 32; ++level) {
+        red[level]   = translate(kRedBlockBase, level, kFlatShade);
+        green[level] = translate(kGreenBlockBase, level, kFlatShade);
+        blue[level]  = translate(kBlueBlockBase, level, kFlatShade);
+    }
     const u32 count = static_cast<u32>(std::min<usize>(kPenCount, m_palette_ram.size()));
     for (u32 entry = 0; entry < count; ++entry) {
-        m_pens[entry] = shade_colour(m_palette_ram[entry], kFlatShade);
+        const u16 colour = m_palette_ram[entry];
+        m_pens[entry] = pack_rgba(red[colour & 0x1f], green[(colour >> 5) & 0x1f],
+                                  blue[(colour >> 10) & 0x1f]);
     }
 }
 
@@ -229,36 +238,57 @@ void Model2Video::compose()
 {
     const auto start = std::chrono::steady_clock::now();
 
-    m_tiles.update();
-
-    std::fill(m_below.begin(), m_below.end(), 0u);
-    std::fill(m_above.begin(), m_above.end(), 0u);
-
-    // Composition order, from MAME's model2_state::screen_update.
-    //
-    // Pair B, the second pair, is drawn opaque: it is the backdrop, so its
-    // transparent pen is written as a colour and its priority category is
-    // ignored. Pair A is then drawn over it with the transparent pen honoured.
-    // Layers descend so that layer 0 ends up on top within each pair.
-    for (u32 layer = kTileLayers; layer-- > 2;) {
-        m_tiles.draw(layer << 1, /*opaque=*/true, m_pens, m_below.data(), kWidth);
-    }
-    for (u32 layer = 2; layer-- > 0;) {
-        m_tiles.draw(layer << 1, /*opaque=*/false, m_pens, m_below.data(), kWidth);
-    }
-
-    // Everything with category one, in front of the 3D output. Pair B takes part
-    // here too, and because it was already drawn opaque below, a game that marks
-    // its backdrop as category one ends up covering the scene. MAME behaves the
-    // same way and records it as an open problem for one of the light gun games.
-    for (u32 layer = kTileLayers; layer-- > 0;) {
-        m_tiles.draw((layer << 1) | 1, /*opaque=*/false, m_pens, m_above.data(), kWidth);
-    }
+    prepare_compose();
+    compose_into(m_tile_ram_shown, m_tiles.window_mask_a_hidden(), m_pens, m_below, m_above,
+                 m_front);
 
     m_last_compose_ns = static_cast<u64>(
         std::chrono::duration_cast<std::chrono::nanoseconds>(
             std::chrono::steady_clock::now() - start)
             .count());
+}
+
+void Model2Video::compose_into(std::span<const u8> tile_ram, bool mask_a_hidden,
+                               std::span<const u32> pens, std::vector<u32>& below,
+                               std::vector<u32>& above, std::vector<u8>& front) const
+{
+    const usize pixels = static_cast<usize>(kWidth) * kHeight;
+    below.resize(pixels);
+    above.resize(pixels);
+    front.resize(pixels);
+    compose_rows(tile_ram, mask_a_hidden, pens, below.data(), above.data(), front.data(), 0,
+                 kHeight);
+}
+
+void Model2Video::compose_rows(std::span<const u8> tile_ram, bool mask_a_hidden,
+                               std::span<const u32> pens, u32* below, u32* above, u8* front,
+                               u32 row_begin, u32 row_end) const
+{
+    const usize first = static_cast<usize>(row_begin) * kWidth;
+    const usize last  = static_cast<usize>(row_end) * kWidth;
+    std::fill(below + first, below + last, 0u);
+    std::fill(above + first, above + last, 0u);
+    std::fill(front + first, front + last, u8{0});
+
+    // The layers are mixed among themselves first, back to front, so layer 0
+    // ends up on top whatever the categories. Pair B is drawn opaque: it is the
+    // backdrop. The category of the pixel that ends up on top then puts it
+    // behind or in front of the 3D. The vcop2 stage select needs this: pair B
+    // there is category one, yet "SHOOT TO SELECT" on pair A stays over it.
+    const int begin = static_cast<int>(row_begin);
+    const int end   = static_cast<int>(row_end);
+    for (u32 layer = kTileLayers; layer-- > 0;) {
+        m_tiles.draw(tile_ram, mask_a_hidden, layer << 1, /*opaque=*/layer >= 2, pens, below,
+                     kWidth, front, 0, begin, end);
+        m_tiles.draw(tile_ram, mask_a_hidden, (layer << 1) | 1, /*opaque=*/false, pens, below,
+                     kWidth, front, 1, begin, end);
+    }
+    for (usize i = first; i < last; ++i) {
+        if (front[i] != 0) {
+            above[i] = below[i];
+            below[i] = 0;
+        }
+    }
 }
 
 void Model2Video::draw_framebuffer(std::span<const u16> pixels)
