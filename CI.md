@@ -64,7 +64,7 @@ build. Linux x86_64 abilita inoltre LTO: la prova nativa descritta sotto ha
 mostrato che è necessario per ottimizzare il percorso emulativo attraverso le
 librerie statiche del progetto. Windows usa MinGW64 con runtime statici. macOS
 richiede almeno macOS 13.
-La GPU richiede Vulkan 1.3 con le feature verificate dal core; su macOS vedere
+Il percorso Vulkan richiede le feature 1.3 oppure le estensioni equivalenti sui dispositivi 1.0–1.2, verificate dal core; su macOS vedere
 `GPU.md` nel repository per la selezione di una versione compatibile di MoltenVK.
 
 ## Verifica prestazioni Batocera del 25 settembre 2026

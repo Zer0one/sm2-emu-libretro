@@ -74,10 +74,16 @@ dispositivo sono limitati a inizializzazione, ricostruzione e rilascio.
 
 ## Requisiti e particolarità macOS
 
-Il renderer upstream richiede Vulkan 1.3 con `dynamicRendering`,
-`synchronization2` e `shaderDemoteToHelperInvocation`. La negoziazione controlla
-supporto e abilitazione; l'adattatore richiede l'interfaccia Vulkan Libretro v5
-con negoziazione v2.
+As of the 2026-11-02 upstream reconciliation, negotiation accepts Vulkan 1.3
+core features or Vulkan 1.0–1.2 devices exposing dynamic rendering,
+synchronization2, shader demote and extended dynamic state extensions. Core/KHR/
+EXT entry points are resolved through the frontend; VMA and ImGui receive the
+negotiated device API version. Libretro Vulkan interface v5 and negotiation v2
+remain required. The instance/application target remains 1.3; frontend/loader
+instance compatibility is still required. Capability-capped tests on MoltenVK
+exercise the 1.0/1.2 device routes; they are not tests of old physical drivers.
+See [the integration report](Docs/UPSTREAM_0.9.56_INTEGRATION_2026-11-02.md).
+The following macOS observations describe the original 1.3-only implementation.
 
 La RetroArch Stable installata, 1.21.0 (`05f94af4`), include MoltenVK 1.2.11,
 che nella prova rifiuta la richiesta Vulkan 1.3. Il MoltenVK 1.4.2 già installato

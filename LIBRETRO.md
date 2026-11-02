@@ -58,11 +58,11 @@ destinata esclusivamente alla diagnostica: ROM errate, modificate o
 incompatibili possono produrre errori di emulazione, crash o dati di
 salvataggio corrotti.
 
-La Core Option System `i960 Round-to-Nearest-Even Fix (Restart Required)` è
-disabilitata per default e conserva quindi il comportamento upstream. Quando
-abilitata applica alle istruzioni `roundr`, `roundrl`, `cvtri` e `cvtril` il
-round-to-nearest con exact half verso il vicino pari documentato da Intel.
-L'opzione viene letta al caricamento del contenuto.
+The i960 mode `00` always rounds to nearest with ties to even, following Intel
+and MAME PR #16555. The former optional selector was removed on 2026-10-22;
+`roundr`, `roundrl`, `cvtri` and `cvtril` now use the corrected behavior
+unconditionally. Existing Save States remain readable. See
+[implementation and verification](Docs/I960_ROUNDING_RECONCILIATION_2026-10-22.md).
 
 Nell'installazione macOS di sviluppo usata per questo progetto, la copia
 autorevole del database è:

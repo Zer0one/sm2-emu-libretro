@@ -53,6 +53,16 @@ publication. Do not create duplicate implementation roadmaps in the Framework.
 
 ## Adoption Boundary
 
+F02 edition 0.1.43 was inspected and adopted on 2026-10-29, including its
+R01 source (`rpcs3-libretro/docs/INTEGRATION_POLICY.md`, Separate References,
+Adapting Local Changes, Integration And Review). SM2's actual port/engine
+relationship and exact inspected revisions are recorded in
+[Libretro Design](../LIBRETRO_DESIGN.md#reference-identity-and-review-boundary);
+the semantic review and preservation rules are incorporated into the existing
+[porting manifesto](UPSTREAM_PORTING_MANIFESTO.md#reference-identity-and-local-adaptations).
+This adopts policy only: no RPCS3-specific correction, engine update or runtime
+qualification is implied. No additional patch registry is introduced.
+
 The Framework chat and local contract documents were inspected read-only.
 AGENTS.md, the porting manifesto and this core's design now point to them.
 No emulator behavior, Core Option, binding, build dependency or external project

@@ -173,8 +173,33 @@ Slave exposes none of these four switches. See the
 See [Manx TT cabinet audio](Docs/MANX_TT_CABINET_AUDIO_2026-10-10.md),
 [GPU integration](GPU.md) and the [roadmap](PORTING_PLAN.md) for details.
 
-## Development Changes — Not Yet Released
+## Latest Update — 0.9.56.0
 
+Reconciles upstream **0.9.56**, port revision **0**. Includes all completed
+changes since 0.9.51.2 while preserving the port extensions described above,
+including Power Sled standalone/Relay functionality. See the
+[release notes](Docs/RELEASE_NOTES_0.9.56.0.md) for compatibility and validation.
+
+- **Upstream 0.9.56 reconciliation:** integrated i960 polling-loop acceleration,
+  SHARC instruction caching, parallel Software tile composition, geometry/palette
+  optimizations and GPU shader improvements. Vulkan 1.0–1.2 devices can use the
+  required extensions through frontend negotiation; 1.3 remains supported.
+  Preserves the core's anisotropic filtering and rounding corrections. See
+  [integration and validation](Docs/UPSTREAM_0.9.56_INTEGRATION_2026-11-02.md).
+- **i960 rounding:** mode 00 now always uses Intel's round-to-nearest-even
+  behavior, following MAME PR #16555. Removed the optional fix selector and
+  completed signed-zero and non-finite real handling. Existing Save States
+  remain readable. See [verification](Docs/I960_ROUNDING_RECONCILIATION_2026-10-22.md).
+- **Anisotropic texture filtering:** corrected the shader's sampling footprint and
+  added **Anisotropic Filtering Method**, with **SM2-Emu Shader** (default) and
+  **GPU Hardware** choices for Vulkan/OpenGL. The existing 2x–16x levels apply
+  to either method; Faithful remains unchanged. Hardware uses GPU-selected LOD.
+- **Virtua Cop 2 stage selection:** upstream/MAME tile-layer priority correction
+  keeps the selection overlay above the city model in Software and GPU rendering.
+- **Gun Analog Stick Control:** Relative (existing default) moves the aiming
+  cursor; Absolute maps stick position to screen position and returns to the
+  centre on release. Located after Gun Input Mode in the Lightgun group, applies
+  immediately and retains Mouse/Lightgun takeover in combined modes.
 - **MAME audio corrections:** SCSP MIDI FIFO status/data handling and 68000
   byte-lane reads; MultiPCM envelope/AM register handling and exponential note
   attack. Existing NVRAM retains precedence. Save State format 14 preserves the
@@ -189,6 +214,9 @@ See [Manx TT cabinet audio](Docs/MANX_TT_CABINET_AUDIO_2026-10-10.md),
 - **Linked Cabinets:** the single-cabinet choice is labelled **1 Cabinet / Disabled**,
   following the shared Framework convention. Saved values and network behavior
   are unchanged.
+- **Automatic network roles:** defaults to Disabled for every set, including
+  Relay sets; valid explicitly saved roles retain their meaning. Linked Cabinets
+  remains independently controlled.
 - **Crosshair Style:** Auto searches user PNGs and falls back to SM2-Emu;
   SM2-Emu and Supermodel force their built-in styles; Custom requires a PNG
   and reports missing or invalid artwork. The existing SM2-Emu default remains.
@@ -201,7 +229,7 @@ Put custom PNGs in `<system directory>/sm2-emu/crosshairs/`, named
 fallbacks. PNG alpha is supported; maximum dimensions are 1024×1024. Reload
 content after changing files. See [implementation and verification](Docs/CROSSHAIR_CUSTOM_AND_TIMEOUT_2026-10-19.md).
 
-## Latest Update — 0.9.51.2
+## Previous Release — 0.9.51.2
 
 This release reconciles the applicable upstream changes through **SM2-Emu
 0.9.51**, with port revision **2**. The historical full-source import remains
@@ -242,8 +270,9 @@ ABI and bounded frontend checks do not establish every game/device combination.
 | macOS Intel | `sm2_libretro.dylib` | Vulkan uses MoltenVK |
 | Windows x86_64 | `sm2_libretro.dll` | MinGW release build |
 
-Vulkan requires a Vulkan 1.3-capable driver with the features requested by the
-core. OpenGL requires desktop OpenGL 4.3; supported ARM builds may use OpenGL ES
+Vulkan requires dynamic rendering, synchronization2 and shader demote: either
+Vulkan 1.3 core features, or their extensions plus extended dynamic state on
+Vulkan 1.0–1.2 devices. RetroArch must provide compatible Vulkan negotiation. OpenGL requires desktop OpenGL 4.3; supported ARM builds may use OpenGL ES
 3.1. The software renderer uses the frontend's standard video output.
 
 ## Build from source

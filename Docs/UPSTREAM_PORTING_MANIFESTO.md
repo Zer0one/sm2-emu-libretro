@@ -57,6 +57,47 @@ must cover all profiles and clones, not just profiles already named VR1.
 
 ## Integration Rules
 
+### Reference Identity And Local Adaptations
+
+Apply Framework F02, edition 0.1.43 (2026-10-29). Identify the upstream
+Libretro port and standalone engine separately, with exact repository URLs,
+old/new revisions and dependency pins in the existing integration report.
+Where no independent upstream port exists, state the actual source relationship;
+do not invent a donor or confuse this project's `origin` with its engine's
+`upstream`. SM2's concrete references are documented in
+[Libretro Design](../LIBRETRO_DESIGN.md#reference-identity-and-review-boundary).
+Adapt changes in this core; do not modify the standalone reference to match
+them without the user's explicit request.
+
+Explain each local difference in relevant existing comments, technical documents
+and Git history: affected area, reference revision, intended benefit, evidence,
+validation limits and the condition for retiring it. Do not create a duplicate
+patch registry or a manual committed/uncommitted inventory; Git owns that state.
+Existing implementation roadmaps and reuse/backport candidates retain their
+distinct purposes.
+
+At every authorized update of either reference, review local adaptations in the
+affected areas and their semantic dependencies, including resource lifetime,
+configuration, frontend contracts and saved formats. A conflict-free merge is
+not proof of compatibility. Classify provenance: a donor-port diff can contain
+engine updates as well as local adaptations, so it is not all locally authored.
+
+Preserve the intended benefit by adapting to the new APIs and structures. Remove
+a local change only after verifying equivalent upstream behavior or that its
+documented need has ceased. Avoid silent loss and duplicate implementations.
+Update the existing explanation and relevant verification when the implementation
+or its assumptions change, and record the retain/adapt/remove decision in the
+integration change. Preserve user data and approved compatibility contracts.
+
+Matching engine versions do not establish behavioral equivalence when a
+documented local correction affects the observed path. Consult that explanation
+before attributing a failure to the core or excluding comparison evidence. Keep
+the pristine standalone reference and explain the known divergence and its
+limits; do not patch the reference to conceal it. This policy adoption alone
+authorizes no merge, engine change, runtime test, installation or publication.
+
+### Integration Checklist
+
 1. **Import compatible emulator changes.** Bring in CPU, timing, audio,
    rendering, input-hardware, loader, game-data and Save State fixes, as well as
    supported games, with the smallest practical divergence from upstream.

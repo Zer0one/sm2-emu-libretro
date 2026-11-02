@@ -1,5 +1,11 @@
 # Upstream i960 and Bus Timing Package — 2026-10-08
 
+**Superseded rounding policy (2026-10-22):** the optional fix described below
+is now native CPU behavior, following MAME PR #16555 and user approval. Its
+selector and flag have been removed; see
+[current implementation and verification](I960_ROUNDING_RECONCILIATION_2026-10-22.md).
+The remaining text records the original package and its validation.
+
 ## Imports and Frontend Contract
 
 The full integrated baseline remains 0.9.13

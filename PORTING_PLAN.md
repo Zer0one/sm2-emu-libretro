@@ -714,6 +714,17 @@ del contesto, senza duplicare i callback; il percorso
 framebuffer speciale è stato verificato sul title screen di Last Bronx.
 Dettagli, limiti e avvio con MoltenVK aggiornato: [GPU.md](GPU.md).
 
+### Hardware Anisotropic Filtering — Complete (2026-10-21)
+
+Added **Anisotropic Filtering Method** immediately after 3D Texture Filtering:
+**SM2-Emu Shader** (default) / **GPU Hardware**, sharing the existing 2x–16x levels.
+Faithful ignores the method. The native GPU path uses independent intensity/
+coverage textures with original mipmaps and derivative-based LOD; the default
+shader path retains its native LOD and exact baseline output. Changes are live.
+Vulkan/MoltenVK Daytona gameplay and lifecycle/Save State checks pass; OpenGL/
+Mesa scene, method comparison and context-loss recovery pass. No save format or
+release version change. See [implementation and limits](Docs/HARDWARE_ANISOTROPIC_FILTER_2026-10-21.md).
+
 ## 6. Networking, save state e funzioni avanzate
 
 ### 6.1 Collegamento tra cabinet — tutti gli schemi censiti implementati
@@ -883,12 +894,13 @@ base iniziale 0.9.4.
 | GUI Lightgun Windows 0.9.13 | Esclusa: descrive Mouse e pulsanti nella UI ImGui dello standalone. Il core espone Lightgun, Mouse e RetroPad tramite le API e le Core Options Libretro già implementate. |
 | CI e documentazione standalone Windows 0.9.13 | Escluse: il progetto possiede già una matrice Libretro separata con Windows x86_64 e packaging del core. |
 
-Correzione locale completata e mantenuta opzionale: la Core Option
-`i960 Round-to-Nearest-Even Fix (Restart Required)`, disabilitata per default,
-può applicare a `roundr`, `roundrl`, `cvtri` e `cvtril` il comportamento
-ties-to-even documentato da Intel. `Disabled` conserva esattamente il percorso
-upstream; il flag resta frontend-neutral nel core i960 e viene impostato
-dall'adattatore soltanto al caricamento del contenuto.
+The former optional i960 rounding correction is superseded on 2026-10-22:
+following MAME PR #16555 and user approval, mode `00` now always uses Intel's
+nearest-even behavior in `roundr`, `roundrl`, `cvtri` and `cvtril`. The selector,
+parser and machine flag are removed. Special real values and signed zero are
+preserved without changing the host rounding mode. CPU/options/ABI checks,
+standalone/headless builds, an old-state continuation and Sonic the Fighters
+gameplay in RetroArch pass. See `Docs/I960_ROUNDING_RECONCILIATION_2026-10-22.md`.
 
 Tutte le integrazioni applicabili fino alla 0.9.13 sono recepite o escluse
 esplicitamente. L'allineamento upstream non è una voce generica della roadmap:
@@ -926,6 +938,62 @@ interchange file.
 
 ## 9. Upstream Integration Candidates
 
+Publication update — 2026-11-02: release **0.9.56.0** follows reconciled upstream
+0.9.56 plus port revision 0. Runtime, core-info, engine project version and
+GitHub overview are aligned. Platform artifacts and source are published by
+the tagged CI workflow; their build/package checks are the release gate.
+Addon update handoff: `Docs/ADDON_CORE_UPDATE_0.9.56.0.md`.
+
+### Review And Integration — 2026-11-02 (Upstream 0.9.56)
+
+Reconciled `4a8c9e6bbd9d3709fdafd7143337d2322b9e6eb8` through
+`cf83971ce1ca570d344e82f788a19d75daff2340`. The six reviewed commits include
+one merge; the applicable optimization package is `ce6fb94`. This advances
+reconciled engine coverage, without changing a published release/tag.
+
+| Status | Activity | Result |
+| --- | --- | --- |
+| 🟢 | i960 Polling Loops | Imported acceleration of stable polling loops; preserves counters, PC and cycles. Added invalidation of derived analysis on reset/load/trace changes and unsigned counter-step arithmetic. Stable/unstable bus comparison and tracing/state checks pass. Existing native nearest-even implementation is retained instead of changing the host thread rounding mode. |
+| 🟢 | SHARC Instruction Cache | Imported unpacked-program cache with PM/DM write invalidation and reset/load clearing. Derived cache adds no serialized fields. |
+| 🟢 | Software And Geometry Optimizations | Imported worker-row tile composition, dynamic band distribution, palette tables and window bucketing. Libretro waits before refreshing tile/pen sources, retains asynchronous presentation and synchronous Render Test behavior. |
+| 🟢 | GPU And Floating Point | Imported single-sample tile composition, Vulkan shader demote and `-ffp-contract=off`; preserves prior tile priority and both anisotropic methods. Four-board matching-pristine headless video/PCM/NVRAM comparisons pass. |
+| 🟢 | Vulkan Extension Route | Adapted device negotiation and core/KHR/EXT dispatch to the frontend-owned device. Allocator and ImGui use the negotiated API version; anisotropy remains optional. Capability-capped 1.0/1.2 routes match 1.3 output and missing required extensions are rejected. Older physical drivers/loaders are not qualified by these capped tests. |
+| — | Standalone Input, Shortcuts And INI | Pad order, physical lightgun assignment, keyboard shortcuts and INI layout remain RetroArch-owned; no parallel device/configuration system imported. |
+
+No unresolved behavior conflict requiring user review was found. All four
+previous-core Save States load and pass deterministic replay in the final core.
+Standalone/headless/core builds, CPU/tile/options/ABI checks and bounded
+RetroArch Daytona Vulkan 2x/Hardware 16x plus VF2 Software play pass. Normal
+installed core updated with hash verification; no binary backup, commit, push
+or release. See [implementation, sources and limits](Docs/UPSTREAM_0.9.56_INTEGRATION_2026-11-02.md).
+
+### Review Update — 2026-10-20
+
+Follow-up 2026-10-21: **Anisotropic Sampling Correction — Complete.** A controlled
+installed-core Daytona Vulkan comparison proves the filtering option changes
+GPU output (Faithful versus 16x: 17.17% of final-frame pixels). The upstream
+shader preserves native LOD and its purportedly symmetric sample loop is
+biased because it replaces the negative endpoint with a centre sample. The
+user-approved correction restores opposing offsets for all adaptive sample
+counts 2–16. Repeated Daytona GPU probes preserve Faithful exactly and exercise
+the corrected 2x/16x path with unchanged PCM/NVRAM. Native LOD and defaults are
+unchanged. That initial audit compared RPCS3's native sampler read-only; the
+subsequently approved Hardware method is recorded in section 5. See
+[the audit](Docs/ANISOTROPIC_FILTER_AUDIT_2026-10-21.md).
+
+Reviewed the two commits after `1b070674b50827436d8d893f6183ae33431b3f57`
+through `4a8c9e6bbd9d3709fdafd7143337d2322b9e6eb8`. This dated update
+supplements the historical review below; it does not change the release version.
+
+| Status | Activity | Result |
+| --- | --- | --- |
+| 🟢 | **Virtua Cop 2 Tile Priority** | Imported `d0c080c` into the shared Software/GPU compositor. Tile layers resolve their winner before its category selects behind/in front of 3D. ROM-free regression matches the new pristine upstream components and fails with the old components; actual RetroArch Software and Vulkan reach Stage Select with visible arrows. |
+| 🟢 | **Gun Analog Stick Control** | Adapted centred stick aim from `4a8c9e6` as an immediate Relative / Absolute selector in the Lightgun functional group, after Gun Input Mode. Relative remains default; native mappings/calibration and remapping remain unchanged. P1/P2 endpoints, ownership, neutral return, options/legacy order and state checks pass. Standalone binding/localization changes remain frontend-owned. See [integration and limits](Docs/UPSTREAM_GUN_AND_TILE_PRIORITY_2026-10-20.md). |
+
+Framework F10 and its roadmap recorded the selector as a cross-core candidate
+on 2026-10-20. Destination implementation/defaults remain subject to review;
+the SM2 implementation is complete.
+
 Reviewed against `upstream/main` at `3c9e79a76272b736e720377e8ec67c2b1c599ce6`
 on 2026-10-10. Treat all open changes as one candidate set under the
 [Upstream-First Libretro Porting Manifesto](Docs/UPSTREAM_PORTING_MANIFESTO.md).
@@ -948,7 +1016,7 @@ port regressions solely because old hashes differ.
 | --- | --- | --- |
 | 🟢 | **ROM Loader and Game Support** | Split-BIOS metadata/diagnostics `600f1c8` and preliminary Power Sled support `e8d96c1` integrated. System/sibling/embedded precedence and existing Daytona/Desert Tank I/O preserved. macOS/Linux checks, three-game old/new and embedded/split video/PCM comparisons pass; all 87 sets recognized. Power Sled/Master boot matches pristine upstream. Both installed cores and games.xml updated. Gameplay/network limits remain explicit; the subsequent Power Sled validation resolves Main/Relay identification and local replay defects; see `Docs/UPSTREAM_ROM_LOADER_PACKAGE_2026-10-08.md`. |
 | 🟢 | **Sound 68000 Timing** | Required sample-locked scheduler from `def088c`, stall evaluation-order fix `8e1e7c3` and fixed waits `71a81e3` integrated. Exact isolated sound-board traces match pristine upstream; four-board Libretro/headless video/PCM/NVRAM and five-title old/new state tests pass. That package introduced format 5; the current writer is format 8 and reads formats 4–8, with fixed Libretro size unchanged; see Save State Compatibility. macOS/Linux checks and installed-core VF2 RetroArch gameplay pass; both local copies updated. Whole-machine pristine comparisons still reflect other unintegrated changes and are not claimed identical. See `Docs/UPSTREAM_SOUND_TIMING_PACKAGE_2026-10-08.md`. |
-| 🟢 | **i960 and Bus Wait-State Reconciliation** | Integrated CPU/SHARC fixes `8a49096`, Virtual-On tile/texture waits `7080210` / `e36f757`, and Sega per-area wait decoding `1987d82` on all four boards. Published Round-to-Nearest-Even option keeps its label, values and disabled default; no additional selector needed. Opcode/rounding/wait checks and five-title old/new state replay pass. Pristine Virtual-On CPU, cycles, PCM and NVRAM match; all frame differences fit the previously integrated gamma correction. macOS/Linux builds and checks pass; installed-core Virtual-On RetroArch Vulkan 2x gameplay is verified. Both installed cores and games.xml updated. See `Docs/UPSTREAM_I960_PACKAGE_2026-10-08.md`. |
+| 🟢 | **i960 and Bus Wait-State Reconciliation** | Integrated CPU/SHARC fixes `8a49096`, Virtual-On tile/texture waits `7080210` / `e36f757`, and Sega per-area wait decoding `1987d82` on all four boards. The original optional rounding policy was superseded on 2026-10-22: MAME PR #16555 nearest-even behavior is permanent, with the selector and flag removed; see `Docs/I960_ROUNDING_RECONCILIATION_2026-10-22.md`. Opcode/rounding/wait checks and five-title old/new state replay pass. Pristine Virtual-On CPU, cycles, PCM and NVRAM match; all frame differences fit the previously integrated gamma correction. macOS/Linux builds and checks pass; installed-core Virtual-On RetroArch Vulkan 2x gameplay is verified. Both installed cores and games.xml updated. See `Docs/UPSTREAM_I960_PACKAGE_2026-10-08.md`. |
 | 🟢 | **Audio Balance Reconciliation** | Integrated upstream flat SCSP profiles, original-board attenuation and Top Skater DSB2 balance. Enhanced Audio Balance remains Enabled by default, with every Gain defaulting to Auto. Auto follows the enabled game profile; manual percentages bypass it for that source, while Music Volume and hardware mixer routes remain applicable. Removed obsolete VF2 per-slot rebalance without changing the published state layout. macOS/Linux checks, synthetic SCSP/MultiPCM/MPEG tests, pristine sound/Daytona comparisons and five-title state tests pass. Installed-core Top Skater RetroArch Vulkan 2x gameplay verified. Both installed local cores updated. See `Docs/UPSTREAM_AUDIO_BALANCE_PACKAGE_2026-10-08.md`. |
 | 🟢 | **Virtua Cop Save State Replay Review** | Fixed the first/repeated Software mismatch and six normalized MultiPCM bytes. Format 7 saves persistent geometry registers/RAM; fixed Libretro capacity is unchanged and formats 4/5/6 remain readable (their missing geometry state cannot be recovered). Strict 910-frame sweeps, fresh-process Virtua Cop gameplay video, five-title old/new video/PCM and state checks, historical loads and macOS/Linux builds pass. Installed-core RetroArch gameplay round-trip restores the complete image exactly, resumes and exits cleanly. Runner now verifies pause state and uses three comparison steps for 30 Hz geometry plus asynchronous presentation. Both local core copies updated. See `Docs/VIRTUA_COP_SAVE_STATE_REPLAY_2026-10-08.md`. |
 | 🟢 | **Rendering and Video Options** | Approved upstream renderer changes are accounted for and integrated. Consolidated four-board Software/Vulkan/OpenGL/GLES review passes with actual frontend SRAM/CRC evidence; Mesa GL/GLES match pixels, PCM and NVRAM. Fixed geometry-buffer abandonment after OpenGL context loss; both VF2 API loss/recreation cases match uninterrupted baselines. Old/new Vulkan control and VF2 RetroArch Vulkan 2× gameplay pass. Both installed local cores updated. Cross-rasterizer/driver pixel differences and small cross-platform PCM differences are quantified separately; no Windows/Batocera requalification claim. See `Docs/RENDERING_REVIEW_2026-10-09.md`. |
@@ -1153,3 +1221,18 @@ evidence and limits are in [Frontend Menu And Audio Reset Review](Docs/FRONTEND_
 - [x] Record destination findings and evidence limits here and in the linked report. No new shared behavior or interface convention emerged, so this destination-specific result is not added to the Framework.
 
 Supermodel reference: [Audio Recovery During Machine Reset](/Users/andrea/dev/libretro-supermodel-modern/Docs/NETWORK_TWO_OPTION_2026-10-17.md). Its fix reuses startup initialization with two silent packets to avoid a queue-specific producer/consumer position ambiguity. **Do not copy two-packet priming or any Supermodel queue implementation:** SM2's own reset path was reviewed and no corresponding defect was reproduced.
+
+## ANRS And Service Menu Defaults — 2026-10-20
+
+User-approved shared convention: Auto Network Role Settings defaults/falls back to Disabled (`-1`); valid explicitly saved role selections keep their meaning. The operator override switch is labelled **NVRAM Settings (Service Menu)**, retaining its existing key, `disabled`/`enabled` values and Disabled default. Automatic Initial NVRAM Setup retains Standalone/No Link for fresh saves where applicable; valid existing native saves remain authoritative when automation/overrides are disabled. Program-implied roles are preserved, with Disabled available alongside the fixed Relay choice where relevant. Reference: Framework F07/F12/F14.
+
+## F14 Canonical Choice Audit — 2026-10-20
+
+Complete choice lists from the build and installed core are compliant: one
+`-1` choice (**1 Cabinet / Disabled**), no registered `0`/`1` topology aliases,
+and no ANRS `l`/`s` or fictitious alias roles. API 2 and legacy fallback paths
+(advertised API 1/0) pass for all 66 network definitions. Added complete-list
+regression assertions and separate parser-alias checks. Production registration,
+defaults and behavior required no correction; no rebuild/deployment of the core
+is needed for these test-only additions. Local evidence:
+`build-libretro-gpu/validation/network-choice-lists-20261020/`.

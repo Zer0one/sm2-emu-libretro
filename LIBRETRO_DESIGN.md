@@ -37,6 +37,41 @@ Libretro e richiedere una scelta solo quando emerge una collisione concreta.
 - Usare i metadati originali dei giochi; tenere descrittori e preferenze del
   frontend nell'adattatore, senza duplicare l'intero database upstream.
 
+### Reference Identity And Review Boundary
+
+This is the independent Libretro port
+[`Zer0one/sm2-emu-libretro`](https://github.com/Zer0one/sm2-emu-libretro),
+developed on `main` (`origin`). There is no separate upstream Libretro donor;
+Supermodel, TGPulse and the Framework are frontend-convention references, not
+SM2 source baselines. The standalone engine reference is
+[`dmanlfc/sm2-emu`](https://github.com/dmanlfc/sm2-emu), remote `upstream`.
+Preserve this relationship rather than adding a fictitious port upstream.
+
+The 2026-10-29 local reference inspection found this port at
+`be696244fc425f55e3c0cab9bc43c03d44b621aa` and the separate standalone checkout
+`../sm2-emu-mainstream` at `7db71083ac3419b0c17af74bc6a1640365226238`
+(0.9.44). That checkout is not the latest reviewed engine revision: the
+[2026-10-20 integration report](Docs/UPSTREAM_GUN_AND_TILE_PRIORITY_2026-10-20.md)
+identifies `4a8c9e6bbd9d3709fdafd7143337d2322b9e6eb8`. These identities do not
+advance reconciliation or claim the older standalone build matches every
+selective import. Record exact old/new engine and core revisions plus dependency
+pins for each authorized integration, using Git and the existing focused report.
+Do not update or modify the separate standalone checkout to match the core
+without explicit user authorization.
+
+Apply the [reference and local-adaptation policy](Docs/UPSTREAM_PORTING_MANIFESTO.md#reference-identity-and-local-adaptations)
+when engine changes overlap the adapter or its semantic dependencies. Review
+lifetime, configuration and frontend contracts even after a clean merge;
+preserve, adapt or retire each affected local benefit with evidence and an
+updated explanation in the existing integration change. Do not duplicate a
+correction or maintain another patch inventory. For example, the
+[native i960 rounding correction](Docs/I960_ROUNDING_RECONCILIATION_2026-10-22.md)
+can legitimately differ from a standalone build with the same engine version.
+Consult that explanation before classifying a mismatch as a port regression or
+discarding comparison evidence; preserve the standalone reference and state the
+known difference and verification limits. RPCS3-specific fixes do not transfer
+to SM2 merely because they motivated this shared policy.
+
 Punti di integrazione introdotti dalla milestone 1: opzioni e condizioni CMake
 per separare standalone/headless; accesso neutrale `sound_board()` su
 `Model2MachineBase` e implementazioni nelle quattro varianti. Il runner vive
@@ -151,14 +186,26 @@ headless runner matches pristine upstream after `5ffe64f` for Over Rev B/BA
 These automated checks do not establish physical controller or RetroArch
 gameplay behavior.
 
-Il core i960 può correggere il rounding mode `00` secondo il manuale Intel:
-`roundr`, `roundrl`, `cvtri` e `cvtril` arrotondano al più vicino con gli exact
-half verso il vicino pari. La `round()` ereditata da MAME arrotonda invece gli
-exact half lontano da zero. La Core Option globale è disabilitata per default,
-così standalone, headless e Libretro conservano il comportamento upstream finché
-il frontend non abilita esplicitamente il fix al caricamento. La scelta resta
-isolata in `I960::round_to_int()` e va sostituita con l'eventuale soluzione
-upstream quando MAME o SM2-Emu la integreranno.
+The i960 rounding mode `00` always rounds to nearest with ties to even for
+`roundr`, `roundrl`, `cvtri` and `cvtril`, following Intel's specification and
+MAME PR #16555. The user retired the former optional fix on 2026-10-22. CPU
+behavior is shared by standalone, headless and Libretro; no frontend flag or
+Core Option remains. The implementation preserves non-finite real values and
+signed zero without changing the host thread's rounding mode. The removed flag
+was never serialized, so the Save State format is unchanged; old states execute
+with the corrected arithmetic after loading. See
+`Docs/I960_ROUNDING_RECONCILIATION_2026-10-22.md` for verification.
+
+The 2026-11-02 reconciliation imports upstream `ce6fb94` CPU/SHARC caches,
+parallel Software composition, palette/geometry optimizations and shader/API
+compatibility changes. The adapter waits before tile decode/palette mutation,
+then composes copied frame inputs on render workers; synchronous Render Test
+and the existing asynchronous presentation contract remain intact. Transient
+i960 analysis is cleared on reset, restore and trace changes; SHARC program
+writes and restore invalidate its fetch cache. Neither cache changes serialized
+state. The existing host-neutral rounding and anisotropic implementations are
+preserved. See [the integration report](Docs/UPSTREAM_0.9.56_INTEGRATION_2026-11-02.md)
+for exact reference revisions, semantic adaptations and verification limits.
 
 I metadata di guida sono allineati alle aggiunte upstream fino alla 0.9.9:
 `start_gear=4` consegna Daytona e i suoi cloni alla partenza lanciata in quarta
@@ -1367,3 +1414,45 @@ formats 4–13. Legacy DOA images are rejected before mutation. Libretro reports
 that incompatibility through the existing OSD message interface, with the legacy
 message fallback. No fixed-string fallback, new Core Option or NVRAM change is
 introduced. See [scope and evidence](Docs/DOA_PROTECTION_REVIEW_2026-10-19.md).
+
+## Tile Priority And Gun Stick Control — 2026-10-20
+
+Upstream `d0c080c` is imported into the shared tile compositor and compute
+shader. Tile-layer priority is resolved before assigning the winning pixel to
+the back/front 3D surface. The additional pixel tags are derived presentation
+data, rebuilt by compose(), without a machine archive change.
+
+Upstream `4a8c9e6` centred aim is adapted in `src/libretro/input.*` as
+Gun Analog Stick Control, Relative / Absolute, default Relative, after Gun
+Input Mode. It acts immediately for every gun family when stick input is
+enabled. The frontend supplies stick values/deadzones/remapping; native gun
+tables, calibration and reload routing are unchanged. Combined modes allow
+active Mouse or Lightgun takeover; an idle absolute stick cannot steal Mouse
+ownership. Stick release recentres after Stick has taken ownership.
+
+Two unused bits in the existing frontend aim-flags word retain per-player
+Stick ownership through Save States, leaving the fixed container and archive
+version unchanged. Older images read those bits as false; Relative ignores
+them. OS device binding and standalone localization changes are not imported.
+See [implementation and limits](Docs/UPSTREAM_GUN_AND_TILE_PRIORITY_2026-10-20.md).
+
+## Symmetric Anisotropic Sampling — 2026-10-21
+
+The shared polygon shader fixes the upstream footprint bias by accumulating all
+samples from opposing endpoints, without replacing the negative endpoint with
+a preloaded centre tap. Signed numerator pairs also preserve symmetry through
+float32 and fixed-point conversion. Quality ceilings and native LOD stay
+unchanged; Faithful retains its original centre fetch. This is frontend-neutral
+and applies to standalone and both Libretro GPU backends. RPCS3's native GPU
+sampler configuration was inspected as an architectural reference only.
+See [evidence and limits](Docs/ANISOTROPIC_FILTER_AUDIT_2026-10-21.md).
+
+## Native GPU Anisotropic Filtering — 2026-10-21
+
+The approved method selector follows 3D Texture Filtering, retaining all existing
+quality values, the Faithful default and the SM2-Emu Shader default method. GPU
+Hardware uses normalized native intensity/coverage textures and a native sampler
+in Vulkan and OpenGL/GLES. Shared decode/cache data stays in `src/render/`; the
+Libretro adapter owns optional Vulkan feature negotiation, option parsing and
+fallback notices. Machine code has no frontend dependency, and Save State/NVRAM
+formats are unchanged. See [implementation and evidence](Docs/HARDWARE_ANISOTROPIC_FILTER_2026-10-21.md).

@@ -34,6 +34,15 @@ Use small, reviewable changes and preserve emulation accuracy, timing, audio
 and existing controls. Ask before installing/upgrading software or dependencies
 unless already authorized in the current session. Never add ROMs to Git.
 
+Read ROMs directly from their existing storage/archive path wherever possible,
+including executions and tests. Creating a ROM copy requires the user's prior
+explicit authorization; if a copy is necessary, ask before creating it.
+The user authorizes removing existing local duplicates where possible, after
+verifying equivalence and availability of the archive originals and preserving
+working paths. Never remove archive originals, unique dumps or differing
+experimental ROMs; ask if uncertain. Coordinate cleanup with any ongoing
+Framework inventory to avoid parallel changes to the same files.
+
 Current state: upstream macOS baseline built and exercised; frontend-free
 `sm2-headless` build verified against upstream on all four board variants.
 The first software Libretro core is implemented and verified through ABI
