@@ -81,6 +81,7 @@ def main():
                    help='Add left-stick gun aim and Shot to the replay')
     p.add_argument('--gun-secondary',choices=['none','reload','missile'],default='none',
                    help='Optional East action for --gun-inputs')
+    p.add_argument('--gun-stick-control',choices=['relative','absolute'],default='relative')
     p.add_argument('--offscreen-reload-shortcut',choices=['enabled','disabled'],default='enabled',
                    help='Core option for explicit RetroPad, Mouse and Lightgun reload inputs')
     p.add_argument('--gamepad-rumble',choices=['enabled','disabled'],default='enabled')
@@ -97,6 +98,7 @@ def main():
     p.add_argument('--hide-shot-flash',choices=['disabled','enabled'],default='disabled')
     p.add_argument('--scale',type=int,choices=range(1,9),default=1)
     p.add_argument('--texture-filter',choices=['faithful','2','4','8','16'],default='faithful')
+    p.add_argument('--texture-filter-method',choices=['sm2','hardware'],default='sm2')
     p.add_argument('--upscale-2d',choices=['faithful','xbr','scalefx'],default='faithful')
     p.add_argument('--av-timing',choices=['native','60hz'],default='native')
     p.add_argument('--timing-overlay',choices=['disabled','auto','11','12','13','14'],default='disabled')
@@ -281,7 +283,7 @@ def main():
     (out/'core-options.cfg').write_text(
         f'sm2_hide_shot_flash = "{a.hide_shot_flash}"\n'
         f'sm2_renderer = "{a.renderer}"\nsm2_internal_resolution = "{a.scale}"\n'
-        f'sm2_texture_filter = "{a.texture_filter}"\nsm2_upscale_2d = "{a.upscale_2d}"\n'
+        f'sm2_texture_filter = "{a.texture_filter}"\nsm2_texture_filter_method = "{a.texture_filter_method}"\nsm2_upscale_2d = "{a.upscale_2d}"\n'
         f'sm2_top_skater_curving_response = "{a.top_skater_curving_response}"\n'
         f'sm2_av_timing = "{a.av_timing}"\n'
         f'sm2_timing_overlay = "{a.timing_overlay}"\n'
@@ -292,6 +294,7 @@ def main():
         f'sm2_aspect_ratio = "{a.aspect_ratio}"\n'
         f'sm2_widescreen_mode = "{a.widescreen_mode}"\n'
         f'sm2_gun_input = "{"analog" if gun_inputs else "hybrid"}"\n'
+        f'sm2_gun_stick_control = "{a.gun_stick_control}"\n'
         f'sm2_offscreen_reload_shortcut = "{a.offscreen_reload_shortcut}"\n'
         f'sm2_gamepad_rumble = "{a.gamepad_rumble}"\n'
         f'sm2_crosshairs = "{a.crosshairs}"\n'
@@ -327,6 +330,7 @@ def main():
              '--max-frames-ss-path',str(out/f'{a.set_name}-gameplay.png'),
              '-r',str(out/f'{a.set_name}.wav'),str(a.rom.resolve())]
     (out/'command.json').write_text(json.dumps(command,indent=2)+'\n')
+    core_sha256=hashlib.sha256(a.core.read_bytes()).hexdigest()
     started=time.monotonic()
     with (out/'run.log').open('w') as log:
         result=subprocess.run(command,cwd=out,stdout=log,stderr=subprocess.STDOUT,timeout=a.timeout,env=runtime_env)
@@ -359,7 +363,7 @@ def main():
             'overrev_hardware_type':a.overrev_hardware_type,
             'top_skater_inputs':a.top_skater_inputs,
             'top_skater_curving_response':a.top_skater_curving_response,
-            'texture_filter':a.texture_filter,'upscale_2d':a.upscale_2d,
+            'core_sha256':core_sha256,'texture_filter':a.texture_filter,'texture_filter_method':a.texture_filter_method,'upscale_2d':a.upscale_2d,
             'gamepad_rumble':a.gamepad_rumble,
             'initial_state':bool(initial_state),
             'external_input_replay':bool(a.input_replay),
@@ -369,6 +373,7 @@ def main():
             'scsp_output_low_pass_filter':a.scsp_output_low_pass_filter,
             'source_gains':source_gains,
             'aspect_ratio':a.aspect_ratio,
+            'gun_stick_control':a.gun_stick_control,
             'crosshairs':a.crosshairs,'crosshair_style':a.crosshair_style,'crosshair_timeout':a.crosshair_timeout,'save_ram_size':len(srm),'elapsed_seconds':elapsed,'exit_code':result.returncode,'audio_frames':params.nframes,'audio_rate':params.framerate,
             'audio_peak':peak,'audio_sha256':hashlib.sha256(pcm).hexdigest(),
             'screenshot_sha256':hashlib.sha256(png).hexdigest(),

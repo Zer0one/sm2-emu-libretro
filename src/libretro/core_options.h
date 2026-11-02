@@ -182,6 +182,7 @@ inline std::string retroarch_option_info(const nvram::Option& option,
     };
     replace_all(option.label, display_label);
     replace_all(std::string(option.game) + "'s", "the game's");
+    replace_all("NVRAM Settings is", "NVRAM Settings (Service Menu) is");
     return result;
 }
 
@@ -200,16 +201,6 @@ inline void build_option_definitions()
     rom_crc.values[1] = {"disabled", "Disabled"};
     rom_crc.default_value = "enabled";
     registered_definitions.push_back(rom_crc);
-
-    retro_core_option_v2_definition i960_rounding{};
-    i960_rounding.key = "sm2_i960_round_nearest_even";
-    i960_rounding.desc = "i960 Round-to-Nearest-Even Fix (Restart Required)";
-    i960_rounding.info = "Correct i960 floating-point rounding to use round-to-nearest-even for exact half values.";
-    i960_rounding.category_key = "system";
-    i960_rounding.values[0] = {"disabled", "Disabled"};
-    i960_rounding.values[1] = {"enabled", "Enabled"};
-    i960_rounding.default_value = "disabled";
-    registered_definitions.push_back(i960_rounding);
 
     retro_core_option_v2_definition initial_nvram{};
     initial_nvram.key = "sm2_initial_nvram_setup";
@@ -242,7 +233,7 @@ inline void build_option_definitions()
         retro_core_option_v2_definition automatic{};
         automatic.key = option_key_storage.back().c_str();
         automatic.desc = "Auto Network Role Settings";
-        automatic.info = "Apply the native role and game identity independently of Linked Cabinets, even with NVRAM Settings disabled. Disabled restores manual management. Managed native fields are hidden; unrelated settings are preserved. Effective changes reset automatically when returning to the game.";
+        automatic.info = "Apply the native role and game identity independently of Linked Cabinets, even with NVRAM Settings (Service Menu) disabled. Disabled restores manual management. Managed native fields are hidden; unrelated settings are preserved. Effective changes reset automatically when returning to the game.";
         automatic.category_key = "system";
         const auto choices = network::choices(catalog, game.max_cabinets);
         for (size_t index = 0; index < choices.size(); ++index) {
@@ -307,7 +298,7 @@ inline void build_option_definitions()
 
     retro_core_option_v2_definition master{};
     master.key = "sm2_nvram_settings";
-    master.desc = "NVRAM Settings";
+    master.desc = "NVRAM Settings (Service Menu)";
     master.info = "Apply reviewed operator overrides to saved NVRAM while preserving unrelated fields and calibration.";
     master.category_key = "system";
     master.values[0] = {"disabled", "Disabled"};
@@ -385,6 +376,15 @@ inline void build_option_definitions()
     texture_filter.values[4] = {"16", "Anisotropic 16x"};
     texture_filter.default_value = "faithful";
     registered_definitions.push_back(texture_filter);
+    retro_core_option_v2_definition filter_method{};
+    filter_method.key = "sm2_texture_filter_method";
+    filter_method.desc = "Anisotropic Filtering Method";
+    filter_method.info = "Select the anisotropic filtering implementation for Vulkan / OpenGL. SM2-Emu Shader preserves native mipmap selection and samples in the shader. GPU Hardware uses the GPU sampler and derivative-based mipmap selection. The level is set by 3D Texture Filtering; Faithful ignores this setting. Unsupported anisotropic filtering uses SM2-Emu Shader with a notification.";
+    filter_method.category_key = "video";
+    filter_method.values[0] = {"sm2", "SM2-Emu Shader"};
+    filter_method.values[1] = {"hardware", "GPU Hardware"};
+    filter_method.default_value = "sm2";
+    registered_definitions.push_back(filter_method);
 
     retro_core_option_v2_definition upscale_2d{};
     upscale_2d.key = "sm2_upscale_2d";
@@ -644,6 +644,16 @@ inline void build_option_definitions()
     gun_input.default_value = "hybrid";
     registered_definitions.push_back(gun_input);
 
+    retro_core_option_v2_definition gun_stick{};
+    gun_stick.key = "sm2_gun_stick_control";
+    gun_stick.desc = "Gun Analog Stick Control";
+    gun_stick.info = "Select relative cursor movement or absolute-position aiming for the analog stick in gun games. Absolute returns to the centre when the stick is released; Mouse and Lightgun remain available in combined input modes. Changes apply immediately.";
+    gun_stick.category_key = "input";
+    gun_stick.values[0] = {"relative", "Relative"};
+    gun_stick.values[1] = {"absolute", "Absolute"};
+    gun_stick.default_value = "relative";
+    registered_definitions.push_back(gun_stick);
+
     retro_core_option_v2_definition offscreen_reload{};
     offscreen_reload.key = "sm2_offscreen_reload_shortcut";
     offscreen_reload.desc = "Off-Screen Reload Shortcut";
@@ -817,19 +827,21 @@ inline void build_option_definitions()
 
     // Keep functional controls together, then place game-specific controls last.
     // System retains its native/operator order.
-    constexpr std::array<std::string_view, 9> video_order{{
+    constexpr std::array<std::string_view, 10> video_order{{
         "sm2_renderer", "sm2_software_renderer_threading",
         "sm2_internal_resolution", "sm2_upscale_2d", "sm2_texture_filter",
+        "sm2_texture_filter_method",
         "sm2_aspect_ratio", "sm2_widescreen_mode", "sm2_av_timing", "sm2_timing_overlay"}};
     constexpr std::array<std::string_view, 10> audio_order{{
         "sm2_music_volume", "sm2_audio_balance", "sm2_scsp_gain", "sm2_dsb_gain",
         "sm2_multipcm1_gain", "sm2_multipcm2_gain", "sm2_ym3438_gain",
         "sm2_scsp_output_low_pass_filter",
         "sm2_manxtt_cabinet_audio", "sm2_power_sled_relay_audio_gain"}};
-    constexpr std::array<std::string_view, 23> input_order{{
+    constexpr std::array<std::string_view, 24> input_order{{
         "sm2_controller_profile_type", "sm2_gamepad_rumble",
         "sm2_hide_shot_flash",
         "sm2_crosshairs", "sm2_crosshair_style", "sm2_crosshair_timeout", "sm2_gun_input",
+        "sm2_gun_stick_control",
         "sm2_offscreen_reload_shortcut", "sm2_mouse_edge_offscreen_reload",
         "sm2_four_speed_shifter", "sm2_gear_shift_neutral_time",
         "sm2_automatic_start_gear", "sm2_steering_response",
@@ -885,13 +897,6 @@ inline bool rom_crc_verification_enabled()
     return !(option_environment
              && option_variable(option)
              && option.value && std::strcmp(option.value, "disabled") == 0);
-}
-
-inline bool i960_round_nearest_even_enabled()
-{
-    retro_variable option{"sm2_i960_round_nearest_even", nullptr};
-    return option_environment && option_variable(option)
-           && option.value && std::strcmp(option.value, "enabled") == 0;
 }
 
 inline bool expand_3d_view()
@@ -1114,6 +1119,10 @@ inline unsigned audio_source_gain(size_t source)
 inline SpecialAnalogOptions special_analog_options()
 {
     SpecialAnalogOptions options;
+    retro_variable stick{"sm2_gun_stick_control", nullptr};
+    if (option_environment && option_variable(stick) && stick.value
+        && std::strcmp(stick.value, "absolute") == 0)
+        options.gun_stick_control = GunStickControl::Absolute;
     retro_variable response{"sm2_top_skater_curving_response", nullptr};
     if (option_environment && option_variable(response)
         && response.value)
@@ -1178,7 +1187,11 @@ inline unsigned texture_filter_quality()
         || !option.value || std::strcmp(option.value, "faithful") == 0)
         return 0;
     const unsigned quality = static_cast<unsigned>(std::atoi(option.value));
-    return quality == 2 || quality == 4 || quality == 8 || quality == 16 ? quality : 0;
+    if (quality != 2 && quality != 4 && quality != 8 && quality != 16) return 0;
+    retro_variable method{"sm2_texture_filter_method", nullptr};
+    const bool hardware = option_variable(method) && method.value
+        && std::strcmp(method.value, "hardware") == 0;
+    return quality | (hardware ? 0x100u : 0u);
 }
 
 inline unsigned upscale_2d_mode()

@@ -24,6 +24,8 @@
 
 #include "render/gl/gl_common.h"
 #include "render/geometry.h"
+#include "render/filtered_texture.h"
+#include <map>
 
 #include <vector>
 
@@ -63,9 +65,10 @@ public:
     void shutdown();
     void abandon_context();
 
-    /// Anisotropic texture-filter quality (0 = faithful single-tap, else the
-    /// tap ceiling). Uploaded to the shader each draw; live, no reallocation.
+    /// 0 = Faithful; low byte = anisotropic level; bit 8 = GPU hardware.
+    /// Live: switching method/level rebuilds only presentation texture caches.
     void set_texture_quality(u32 quality) { m_texture_quality = quality; }
+    const char* take_filter_notice() { const auto* notice = m_filter_notice; m_filter_notice = nullptr; return notice; }
 
     /// As render::vk::Poly3DPass::build(): triangulate this frame's polygons
     /// and refresh whatever machine memory changed since it last ran.
@@ -84,6 +87,18 @@ public:
     [[nodiscard]] u32 blank_polygons() const { return m_frame_geometry.blank_polygons; }
 
 private:
+    struct HardwareTexture { u32 image = 0; u32 sampler = 0; };
+    std::map<FilteredTextureKey, HardwareTexture> m_filtered;
+    std::map<std::array<u32, 3>, u32> m_hardware_samplers;
+    std::vector<HardwareTexture> m_filtered_textures;
+    u64 m_filtered_generation = 0;
+    u32 m_filtered_quality = 0;
+    usize m_filtered_bytes = 0;
+    int m_max_anisotropy = 1;
+    bool m_filtered_warned = false;
+    const char* m_filter_notice = nullptr;
+    void clear_filtered();
+    void prepare_filtered(const hw::Model2MachineBase& machine);
     [[nodiscard]] bool create_programs();
     [[nodiscard]] bool create_buffers();
     void               refresh_machine_data(const hw::Model2MachineBase& machine,
@@ -127,7 +142,7 @@ private:
     u32 m_render_scale = 1;
     u32 m_width        = kWidth;
 
-    u32 m_texture_quality = 0;  ///< 0 = faithful single-tap, else tap ceiling
+    u32 m_texture_quality = 0;  ///< 0 = Faithful; low byte = level; bit 8 = hardware
 };
 
 }  // namespace sm2::render::gl

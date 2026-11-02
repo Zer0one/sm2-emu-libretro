@@ -6,6 +6,8 @@
 #include <stdexcept>
 #include <cstring>
 #include <cstdio>
+#include <cstdlib>
+#include <algorithm>
 namespace {
 retro_hw_render_callback hw{};
 retro_hw_render_context_negotiation_interface_vulkan negotiation{};
@@ -29,6 +31,44 @@ void unlock(void*) {}
 VkDevice create_device(VkPhysicalDevice gpu,void*,const VkDeviceCreateInfo* info) {
     VkDevice device = VK_NULL_HANDLE;
     return vkCreateDevice(gpu,info,nullptr,&device)==VK_SUCCESS ? device : VK_NULL_HANDLE;
+}
+// Test-only capability cap: exercise the extension route on the actual GPU.
+// This does not emulate an older physical driver or establish hardware support.
+uint32_t capped_api() {
+    const char* cap=std::getenv("SM2_TEST_VULKAN_API");
+    if (!cap) return VK_API_VERSION_1_3;
+    return std::strcmp(cap,"1.0")==0 ? VK_API_VERSION_1_0 :
+           std::strcmp(cap,"1.1")==0 ? VK_API_VERSION_1_1 : VK_API_VERSION_1_2;
+}
+void capped_properties(VkPhysicalDevice gpu,VkPhysicalDeviceProperties* properties) {
+    vkGetPhysicalDeviceProperties(gpu,properties);
+    properties->apiVersion=std::min(properties->apiVersion,capped_api());
+}
+PFN_vkVoidFunction device_proc(VkDevice device,const char* name) {
+    if (capped_api()<VK_API_VERSION_1_3 &&
+        (std::strcmp(name,"vkCmdBeginRendering")==0 || std::strcmp(name,"vkCmdEndRendering")==0 ||
+         std::strcmp(name,"vkCmdPipelineBarrier2")==0 || std::strcmp(name,"vkCmdWriteTimestamp2")==0 ||
+         std::strcmp(name,"vkQueueSubmit2")==0 || std::strcmp(name,"vkCmdSetDepthTestEnable")==0 ||
+         std::strcmp(name,"vkCmdSetDepthWriteEnable")==0 || std::strcmp(name,"vkCmdSetDepthCompareOp")==0 ||
+         std::strcmp(name,"vkCmdSetStencilTestEnable")==0)) return nullptr;
+    return vkGetDeviceProcAddr(device,name);
+}
+VkResult device_extensions(VkPhysicalDevice gpu,const char* layer,uint32_t* count,VkExtensionProperties* props) {
+    const VkResult result=vkEnumerateDeviceExtensionProperties(gpu,layer,count,props);
+    if (props && std::getenv("SM2_TEST_VULKAN_MISSING_EXT"))
+        for (uint32_t i=0;i<*count;++i)
+            if (std::strcmp(props[i].extensionName,VK_KHR_DYNAMIC_RENDERING_EXTENSION_NAME)==0)
+                std::strcpy(props[i].extensionName,"SM2_TEST_hidden_extension");
+    return result;
+}
+PFN_vkVoidFunction instance_proc(VkInstance instance,const char* name) {
+    if (std::strcmp(name,"vkEnumerateDeviceExtensionProperties")==0)
+        return reinterpret_cast<PFN_vkVoidFunction>(device_extensions);
+    if (std::strcmp(name,"vkGetPhysicalDeviceProperties")==0)
+        return reinterpret_cast<PFN_vkVoidFunction>(capped_properties);
+    if (std::strcmp(name,"vkGetDeviceProcAddr")==0)
+        return reinterpret_cast<PFN_vkVoidFunction>(device_proc);
+    return vkGetInstanceProcAddr(instance,name);
 }
 void stop() {
     if (iface.device) {
@@ -70,11 +110,11 @@ bool sm2_gpu_start() {
         if(!extensions.empty())info.flags=VK_INSTANCE_CREATE_ENUMERATE_PORTABILITY_BIT_KHR;
         check(vkCreateInstance(&info,nullptr,&iface.instance));
         retro_vulkan_context ctx{};
-        if(!negotiation.create_device2(&ctx,iface.instance,VK_NULL_HANDLE,VK_NULL_HANDLE,vkGetInstanceProcAddr,create_device,nullptr))
+        if(!negotiation.create_device2(&ctx,iface.instance,VK_NULL_HANDLE,VK_NULL_HANDLE,instance_proc,create_device,nullptr))
             throw std::runtime_error("Core rejected device negotiation");
         iface.interface_type=RETRO_HW_RENDER_INTERFACE_VULKAN;iface.interface_version=5;
         iface.gpu=ctx.gpu;iface.device=ctx.device;iface.queue=ctx.queue;iface.queue_index=ctx.queue_family_index;
-        iface.get_device_proc_addr=vkGetDeviceProcAddr;iface.get_instance_proc_addr=vkGetInstanceProcAddr;
+        iface.get_device_proc_addr=device_proc;iface.get_instance_proc_addr=instance_proc;
         iface.set_image=set_image;iface.get_sync_index=sync_index;iface.get_sync_index_mask=sync_mask;
         iface.wait_sync_index=idle;iface.lock_queue=lock;iface.unlock_queue=unlock;
         VkCommandPoolCreateInfo cp{};cp.sType=VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;

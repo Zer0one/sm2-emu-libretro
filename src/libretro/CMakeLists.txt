@@ -36,6 +36,9 @@ configure_file("${CMAKE_SOURCE_DIR}/data/games.xml"
 
 option(SM2_LIBRETRO_CHECKS "Build ROM-free Libretro input checks" OFF)
 if(SM2_LIBRETRO_CHECKS)
+    add_executable(sm2-libretro-filtered-texture-checks checks/filtered_texture.cpp)
+    target_include_directories(sm2-libretro-filtered-texture-checks PRIVATE "${PROJECT_SOURCE_DIR}/src")
+    target_link_libraries(sm2-libretro-filtered-texture-checks PRIVATE sm2_warnings)
     add_executable(sm2-libretro-manxtt-audio-checks checks/manxtt_audio.cpp
         manxtt_audio.cpp nvram_settings.cpp save_ram.cpp)
     target_include_directories(sm2-libretro-manxtt-audio-checks PRIVATE "${PROJECT_SOURCE_DIR}/src")

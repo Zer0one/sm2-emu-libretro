@@ -114,6 +114,7 @@ extern PFNGLGENSAMPLERSPROC             GenSamplers;
 extern PFNGLDELETESAMPLERSPROC          DeleteSamplers;
 extern PFNGLBINDSAMPLERPROC             BindSampler;
 extern PFNGLSAMPLERPARAMETERIPROC       SamplerParameteri;
+extern PFNGLSAMPLERPARAMETERFPROC       SamplerParameterf;
 extern PFNGLGENFRAMEBUFFERSPROC         GenFramebuffers;
 extern PFNGLDELETEFRAMEBUFFERSPROC      DeleteFramebuffers;
 extern PFNGLBINDFRAMEBUFFERPROC         BindFramebuffer;

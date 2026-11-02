@@ -47,16 +47,15 @@ std::string offline_label(std::string_view game)
 }
 }  // namespace
 
-std::string_view default_preset(std::string_view game)
+std::string_view default_preset(std::string_view /*game*/)
 {
-    if (game == "powsledr" || game == "vonr") return "r";
-    return sled(game) ? "1" : "0";
+    return "-1";
 }
 
 std::vector<Choice> choices(std::string_view game, unsigned maximum)
 {
     if (game.empty() || maximum < 2) return {};
-    if (game == "powsledr" || game == "vonr") return {{"r", "Relay"}};
+    if (game == "powsledr" || game == "vonr") return {{"-1", "Disabled"}, {"r", "Relay"}};
     if (sled(game))
         return {{"-1", "Disabled"}, {"1", "Silver"}, {"2", "Red"}, {"3", "Black"}, {"4", "Yellow"}};
     std::vector<Choice> result{{"-1", "Disabled"}, {"0", offline_label(game)}};

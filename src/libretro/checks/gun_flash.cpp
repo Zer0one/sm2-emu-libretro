@@ -99,5 +99,32 @@ int main() {
     video.tiles().draw(2, false, pens, pixels.data(), 496);
     check(std::all_of(pixels.begin(), pixels.end(), [](u32 p){ return p == 0; }),
           "Complementary foreground window stays hidden");
-    std::puts("All gun-flash detection, reset, RAM and tile-drawing checks passed");
+    // Virtua Cop 2's selector: pair A wins the tile mix even when pair B
+    // requests the foreground. Only the winning pixel chooses the 3D side.
+    {
+        hw::Model2Video mixed;
+        std::vector<u8> tile_ram(0x10000), character_ram(0x80000, 0x11);
+        std::vector<u16> palette(4096, 0x7fff);
+        mixed.attach(tile_ram, character_ram, palette, {});
+        const auto layer = [&](unsigned n, u16 value) {
+            for (unsigned byte = n * 0x2000; byte < (n + 1) * 0x2000; byte += 2) {
+                tile_ram[byte] = static_cast<u8>(value);
+                tile_ram[byte + 1] = static_cast<u8>(value >> 8);
+            }
+        };
+        layer(0, 0x0080); layer(2, 0x8100);
+        mixed.latch_tile_ram(); mixed.refresh_pens(); mixed.compose();
+        check(mixed.below().front() != 0 && mixed.above().front() == 0,
+              "Pair A background pixel suppresses pair B foreground pixel");
+        layer(0, 0x8080); layer(2, 0x0100);
+        mixed.latch_tile_ram(); mixed.compose();
+        check(mixed.below().front() == 0 && mixed.above().front() != 0,
+              "Winning pair A foreground pixel is drawn only above the 3D");
+        layer(2, 0x8100);
+        tile_ram[0xa009] = 0x80; // Blank layer 0 through its vertical-scroll register.
+        mixed.latch_tile_ram(); mixed.compose();
+        check(mixed.below().front() == 0 && mixed.above().front() != 0,
+              "Blank pair A leaves pair B's foreground category visible");
+    }
+    std::puts("All gun-flash detection, reset, RAM, tile-drawing and priority checks passed");
 }

@@ -119,7 +119,7 @@ int main()
     expect(libretro::retroarch_option_label("URL ADDRESS") == "URL Address",
            "RetroArch option labels preserve URL");
     libretro::register_core_options(option_environment);
-    expect(option_labels["sm2_nvram_settings"] == "NVRAM Settings",
+    expect(option_labels["sm2_nvram_settings"] == "NVRAM Settings (Service Menu)",
            "NVRAM master label matches the Supermodel convention");
     expect(option_labels["sm2_nvram_daytona_link_id"] == "Link ID"
                && option_labels["sm2_nvram_daytona_advertise_sound"] == "Advertise Sound",
@@ -165,6 +165,24 @@ int main()
         const auto* left = find_definition(first);
         return left && left[1].key && second == left[1].key;
     };
+    const auto* method = find_definition("sm2_texture_filter_method");
+    expect(method && adjacent("sm2_texture_filter", "sm2_texture_filter_method")
+        && std::string_view(method->default_value) == "sm2"
+        && std::string_view(method->values[0].label) == "SM2-Emu Shader"
+        && std::string_view(method->values[1].label) == "GPU Hardware",
+        "Anisotropic method follows filter quality and preserves the shader default");
+    for (const char* name : {"sm2", "hardware", "unknown"}) {
+        option_values["sm2_texture_filter_method"] = name;
+        for (unsigned quality : {2u, 4u, 8u, 16u}) {
+            option_values["sm2_texture_filter"] = std::to_string(quality);
+            expect(libretro::texture_filter_quality() == (quality | (std::string_view(name) == "hardware" ? 256u : 0u)),
+                   "Each anisotropy level retains the selected implementation");
+        }
+        option_values["sm2_texture_filter"] = "faithful";
+        expect(libretro::texture_filter_quality() == 0, "Faithful ignores the anisotropic method");
+    }
+    option_values.erase("sm2_texture_filter_method");
+    option_values.erase("sm2_texture_filter");
     const auto* widescreen = find_definition("sm2_widescreen_mode");
     expect(widescreen && adjacent("sm2_aspect_ratio", "sm2_widescreen_mode")
         && std::string_view(widescreen->default_value) == "stretch"
@@ -206,9 +224,16 @@ int main()
                && adjacent("sm2_crosshairs", "sm2_crosshair_style")
                && adjacent("sm2_crosshair_style", "sm2_crosshair_timeout")
                && adjacent("sm2_crosshair_timeout", "sm2_gun_input")
-               && adjacent("sm2_gun_input", "sm2_offscreen_reload_shortcut")
+               && adjacent("sm2_gun_input", "sm2_gun_stick_control")
+               && adjacent("sm2_gun_stick_control", "sm2_offscreen_reload_shortcut")
                && adjacent("sm2_offscreen_reload_shortcut", "sm2_mouse_edge_offscreen_reload"),
            "lightgun controls retain their approved order");
+    expect(libretro::special_analog_options().gun_stick_control == libretro::GunStickControl::Relative,
+           "Absent Gun Analog Stick Control preserves Relative");
+    option_values["sm2_gun_stick_control"] = "absolute";
+    expect(libretro::special_analog_options().gun_stick_control == libretro::GunStickControl::Absolute,
+           "Gun Analog Stick Control reads Absolute immediately");
+    option_values.erase("sm2_gun_stick_control");
     expect(adjacent("sm2_desert_elevation_control", "sm2_desert_elevation_speed")
                && adjacent("sm2_desert_elevation_speed", "sm2_desert_elevation_axis")
                && adjacent("sm2_four_speed_shifter", "sm2_gear_shift_neutral_time")
@@ -352,6 +377,7 @@ int main()
     const auto* timeout = find_definition("sm2_crosshair_timeout");
     expect(style && std::string_view(style->default_value) == "sm2"
            && std::string_view(style->values[0].value) == "auto"
+           && std::string_view(style->values[1].label) == "SM2-Emu"
            && std::string_view(style->values[3].value) == "custom",
            "Crosshair styles add Auto/Custom while preserving saved values and the default");
     expect(timeout && std::string_view(timeout->default_value) == "disabled"
@@ -413,23 +439,7 @@ int main()
                && std::string_view(gamepad_rumble->desc) == "Gamepad Rumble"
                && std::string_view(gamepad_rumble->default_value) == "enabled",
            "Gamepad rumble is enabled by default");
-    expect(i960_rounding
-               && std::string_view(i960_rounding->desc)
-                    == "i960 Round-to-Nearest-Even Fix (Restart Required)"
-               && std::string_view(i960_rounding->default_value) == "disabled"
-               && std::string_view(i960_rounding->values[0].label) == "Disabled"
-               && std::string_view(i960_rounding->values[1].label) == "Enabled"
-               && std::string_view(i960_rounding->category_key) == "system",
-           "i960 rounding fix is optional and disabled by default");
-    expect(!libretro::i960_round_nearest_even_enabled(),
-           "i960 rounding fix defaults to disabled when no value is supplied");
-    option_values["sm2_i960_round_nearest_even"] = "enabled";
-    expect(libretro::i960_round_nearest_even_enabled(),
-           "i960 rounding fix reads the enabled value");
-    option_values["sm2_i960_round_nearest_even"] = "disabled";
-    expect(!libretro::i960_round_nearest_even_enabled(),
-           "i960 rounding fix reads the disabled value");
-    option_values.erase("sm2_i960_round_nearest_even");
+    expect(!i960_rounding, "i960 rounding is native CPU behavior, with no Core Option");
     const auto* automatic_start_gear = find_definition("sm2_automatic_start_gear");
     expect(automatic_start_gear
                && std::string_view(automatic_start_gear->desc)
@@ -748,7 +758,7 @@ int main()
         if (key.starts_with("sm2_nvram_daytona_")) ++visible_daytona;
         else if (key.starts_with("sm2_nvram_")) ++visible_other_games;
     }
-    expect(visible_daytona == 6 && visible_other_games == 0,
+    expect(visible_daytona == libretro::nvram::options_for_game("daytona").size() && visible_other_games == 0,
            "only the loaded game's NVRAM option group is visible");
     for (const auto* definition = definitions; definition->key; ++definition) {
         const std::string_view key = definition->key;
@@ -1732,8 +1742,8 @@ int main()
                "automatic network option is registered for each linked set");
         const auto options = libretro::nvram::options_for_game(linked.nvram_game);
         if (relay_program) {
-            expect(choices.size() == 1 && choices[0].key == "r",
-                   "dedicated Relay programs offer only relay");
+            expect(choices.size() == 2 && choices[0].key == "-1" && choices[1].key == "r",
+                   "dedicated Relay programs offer Disabled and their implicit Relay role");
         } else if (sled) {
             expect(choices.size() == 5 && choices[0].key == "-1"
                        && choices[1].key == "1" && choices[2].key == "2"
@@ -1822,6 +1832,28 @@ int main()
                    && managed_key(game, 5, "4", "ride_id") == "yellow"
                    && libretro::network::managed_values(game, 3, "0").empty(),
                "Power Sled numeric ANS maps ordered colors and disabled");
+    }
+
+    for (const auto& linked : libretro::linked_cabinet_games) {
+        const std::string topology_key = "sm2_linked_cabinets_" + std::string(linked.name);
+        for (const char* alias : {"0", "1"}) {
+            option_values[topology_key] = alias;
+            expect(libretro::linked_cabinets(linked.name) == 1,
+                   "Linked Cabinets accepts parser-only single-cabinet aliases");
+        }
+        option_values.erase(topology_key);
+        const bool relay_program = linked.name == "vonr" || linked.name == "powsledr";
+        const auto choices = libretro::network::choices(
+            relay_program ? linked.name : linked.nvram_game, linked.max_cabinets);
+        if (std::any_of(choices.begin(), choices.end(), [](const auto& choice) { return choice.key == "r"; })) {
+            const std::string role_key = "sm2_automatic_network_" + std::string(linked.name);
+            for (const char* alias : {"l", "s"}) {
+                option_values[role_key] = alias;
+                expect(libretro::automatic_network_preset(linked.name) == "r",
+                       "ANRS accepts l/s only as parsing aliases for canonical r");
+            }
+            option_values.erase(role_key);
+        }
     }
 
     legacy_registration = true;

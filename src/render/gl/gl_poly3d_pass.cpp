@@ -25,6 +25,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <stdexcept>
 
 namespace sm2::render::gl {
 namespace {
@@ -41,6 +42,10 @@ Poly3DPass::~Poly3DPass()
 bool Poly3DPass::init(u32 render_scale)
 {
     m_render_scale = render_scale;
+    m_max_anisotropy = 1;
+    if (has_gl_extension("GL_EXT_texture_filter_anisotropic")
+        || has_gl_extension("GL_ARB_texture_filter_anisotropic"))
+        GetIntegerv(0x84ff, &m_max_anisotropy); // GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT
     m_frame_geometry.vertices.reserve(1 << 14);
     m_frame_geometry.polygons.reserve(1 << 12);
     m_tone_curve.assign(static_cast<usize>(hw::Model2Video::kToneShades)
@@ -52,6 +57,9 @@ bool Poly3DPass::init(u32 render_scale)
 
 void Poly3DPass::shutdown()
 {
+    clear_filtered();
+    for (const auto& [key, sampler] : m_hardware_samplers) { (void)key; DeleteSamplers(1, &sampler); }
+    m_hardware_samplers.clear();
     if (m_decoded_texture != 0) {
         DeleteTextures(1, &m_decoded_texture);
         m_decoded_texture = 0;
@@ -89,6 +97,9 @@ void Poly3DPass::shutdown()
 
 void Poly3DPass::abandon_context()
 {
+    // The old GL names no longer belong to this context; do not delete them.
+    m_filtered.clear(); m_filtered_textures.clear(); m_hardware_samplers.clear();
+    m_filtered_bytes = 0; m_filtered_generation = 0; m_filtered_quality = 0;
     m_polygon_program = 0;
     m_polygon_program_early = 0;
     m_polygon_push_ubo = 0;
@@ -240,6 +251,7 @@ void Poly3DPass::build(const hw::Model2MachineBase* machine, const hw::Model2Vid
     }
 
     m_frame_geometry = render::triangulate(machine, video, &m_capacity_warned);
+    if (machine) prepare_filtered(*machine);
 
     m_vertex_count = static_cast<u32>(m_frame_geometry.vertices.size());
     if (m_vertex_count != 0) {
@@ -249,6 +261,88 @@ void Poly3DPass::build(const hw::Model2MachineBase* machine, const hw::Model2Vid
                                m_frame_geometry.polygons.size() * sizeof(render::PolyParams));
         m_geometry_buffer.write(m_frame_geometry.geometry.data(),
                                 m_frame_geometry.geometry.size() * sizeof(render::PolyGeom));
+    }
+}
+
+void Poly3DPass::clear_filtered()
+{
+    for (auto& [key, texture] : m_filtered) {
+        (void)key;
+        if (texture.image) DeleteTextures(1, &texture.image);
+
+    }
+    m_filtered.clear(); m_filtered_bytes = 0;
+}
+
+void Poly3DPass::prepare_filtered(const hw::Model2MachineBase& machine)
+{
+    if ((m_texture_quality & kHardwareTextureFilter) && m_max_anisotropy < 2) {
+        if (!m_filtered_warned) {
+            m_filter_notice = "GPU anisotropic filtering unavailable; using SM2-Emu Shader";
+            SM2_WARN("%s", m_filter_notice);
+        }
+        m_filtered_warned = true; m_texture_quality &= 255u;
+    }
+    if (m_filtered_generation != machine.texture_generation() || m_filtered_quality != m_texture_quality) {
+        clear_filtered(); m_filtered_generation = machine.texture_generation();
+        m_filtered_quality = m_texture_quality;
+    }
+    m_filtered_textures.assign(m_frame_geometry.polygons.size(), {});
+    if (!(m_texture_quality & kHardwareTextureFilter)) return;
+    for (usize i = 0; i < m_frame_geometry.polygons.size(); ++i) {
+        const auto& p = m_frame_geometry.polygons[i];
+        if (!(p.flags & kFlagTextured)) continue;
+        const auto key = filtered_texture_key(p);
+        auto found = m_filtered.find(key);
+        if (found == m_filtered.end()) {
+            usize bytes = 0;
+            for (u32 level = 0; level <= ((p.flags >> kMaxLevelShift) & 15); ++level)
+                bytes += usize(p.tex_width >> level) * (p.tex_height >> level) * 4;
+            if (m_filtered.size() >= kFilteredTextureCount || m_filtered_bytes + bytes > kFilteredTextureBudget) {
+                if (!m_filtered_warned) {
+                    m_filter_notice = "GPU texture cache full; remaining textures use SM2-Emu Shader";
+                    SM2_WARN("%s", m_filter_notice);
+                }
+                m_filtered_warned = true; continue;
+            }
+            const auto data = decode_filtered_texture(p, machine.texture_ram(0), machine.texture_ram(1));
+            auto& texture = m_filtered[key];
+            ActiveTexture(GL_TEXTURE6);
+            GenTextures(1, &texture.image); BindTexture(GL_TEXTURE_2D, texture.image);
+            TexStorage2D(GL_TEXTURE_2D, static_cast<GLsizei>(data.mips.size()), GL_RGBA8,
+                         static_cast<GLsizei>(p.tex_width), static_cast<GLsizei>(p.tex_height));
+            for (usize level = 0; level < data.mips.size(); ++level) {
+                const auto& mip = data.mips[level];
+                TexSubImage2D(GL_TEXTURE_2D, static_cast<GLint>(level), 0, 0,
+                    static_cast<GLsizei>(mip.width), static_cast<GLsizei>(mip.height),
+                    GL_RGBA, GL_UNSIGNED_BYTE, data.pixels.data() + mip.offset);
+            }
+            TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, static_cast<GLint>(data.mips.size() - 1));
+            const auto wrap = [](u32 flags, u32 smooth, u32 mirror) {
+                return !(flags & smooth) ? GL_CLAMP_TO_EDGE
+                    : (flags & mirror) ? GL_MIRRORED_REPEAT : GL_REPEAT;
+            };
+            const std::array<u32, 3> sampler_key{u32(wrap(p.flags, kFlagWrapX, kFlagMirrorX)),
+                u32(wrap(p.flags, kFlagWrapY, kFlagMirrorY)), m_texture_quality & 255u};
+            auto sampler = m_hardware_samplers.find(sampler_key);
+            if (sampler == m_hardware_samplers.end()) {
+                auto& handle = m_hardware_samplers[sampler_key];
+                GenSamplers(1, &handle);
+                SamplerParameteri(handle, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+                SamplerParameteri(handle, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+                SamplerParameteri(handle, GL_TEXTURE_WRAP_S, sampler_key[0]);
+                SamplerParameteri(handle, GL_TEXTURE_WRAP_T, sampler_key[1]);
+                SamplerParameterf(handle, 0x84fe, // GL_TEXTURE_MAX_ANISOTROPY_EXT
+                                  float(std::min(m_texture_quality & 255u, u32(m_max_anisotropy))));
+                sampler = m_hardware_samplers.find(sampler_key);
+            }
+            texture.sampler = sampler->second;
+            if (!texture.image || !texture.sampler || GetError() != GL_NO_ERROR)
+                throw std::runtime_error("Cannot create hardware-filter texture");
+            m_filtered_bytes += bytes;
+            found = m_filtered.find(key);
+        }
+        m_filtered_textures[i] = found->second;
     }
 }
 
@@ -272,7 +366,7 @@ void Poly3DPass::draw_polygons()
     struct PushBlock {
         float inv_raster[2];
         u32   render_scale;
-        u32   texture_quality;  ///< 0 = faithful; else anisotropic tap ceiling
+        u32   texture_quality;  ///< 0 = Faithful; low byte = level; bit 8 = hardware
     } push{};
     push.inv_raster[0]   = 1.0F / static_cast<float>(m_width);
     push.inv_raster[1]   = 1.0F / static_cast<float>(kHeight);
@@ -306,6 +400,9 @@ void Poly3DPass::draw_polygons()
     BindTexture(GL_TEXTURE_2D_ARRAY, m_decoded_texture);
     ActiveTexture(GL_TEXTURE2);
     BindTexture(GL_TEXTURE_2D, m_tone_texture);
+    ActiveTexture(GL_TEXTURE6);
+    BindTexture(GL_TEXTURE_2D, m_tone_texture);
+    BindSampler(6, 0);
     BindBufferBase(GL_SHADER_STORAGE_BUFFER, 1, m_luma_buffer.handle);
     BindBufferBase(GL_SHADER_STORAGE_BUFFER, 3, m_polygon_buffer.handle);
     BindBufferBase(GL_SHADER_STORAGE_BUFFER, 5, m_geometry_buffer.handle);
@@ -342,10 +439,33 @@ void Poly3DPass::draw_polygons()
         Scissor(batch.scissor.x * n, batch.scissor.y * n,
                static_cast<GLsizei>(batch.scissor.width * m_render_scale),
                static_cast<GLsizei>(batch.scissor.height * m_render_scale));
-        DrawArrays(GL_TRIANGLES, static_cast<GLint>(batch.first_vertex),
-                  static_cast<GLsizei>(batch.vertex_count));
+        if (!(m_texture_quality & kHardwareTextureFilter)) {
+            DrawArrays(GL_TRIANGLES, static_cast<GLint>(batch.first_vertex),
+                       static_cast<GLsizei>(batch.vertex_count));
+        } else {
+            u32 first = batch.first_vertex;
+            while (first < batch.first_vertex + batch.vertex_count) {
+                const u32 poly = m_frame_geometry.vertices[first].polygon;
+                const auto texture = m_filtered_textures[poly];
+                u32 end = first + 1;
+                while (end < batch.first_vertex + batch.vertex_count
+                    && m_filtered_textures[m_frame_geometry.vertices[end].polygon].image == texture.image) ++end;
+                push.texture_quality = texture.image ? m_texture_quality : (m_texture_quality & 255u);
+                BindBuffer(GL_UNIFORM_BUFFER, m_polygon_push_ubo);
+                BufferSubData(GL_UNIFORM_BUFFER, 0, static_cast<GLsizeiptr>(sizeof(push)), &push);
+                ActiveTexture(GL_TEXTURE6);
+                BindTexture(GL_TEXTURE_2D, texture.image ? texture.image : m_tone_texture);
+                BindSampler(6, texture.sampler);
+                DrawArrays(GL_TRIANGLES, static_cast<GLint>(first), static_cast<GLsizei>(end - first));
+                first = end;
+            }
+        }
     }
 
+    ActiveTexture(GL_TEXTURE6);
+    BindSampler(6, 0);
+    BindTexture(GL_TEXTURE_2D, 0);
+    ActiveTexture(GL_TEXTURE0);
     Disable(GL_SCISSOR_TEST);
     Disable(GL_STENCIL_TEST);
 }

@@ -48,6 +48,11 @@ enum class GunInputMode {
     AnalogSticks,
 };
 
+enum class GunStickControl {
+    Relative,
+    Absolute,
+};
+
 enum class SteeringResponse {
     Linear,
     Progressive,
@@ -78,6 +83,7 @@ struct SpecialAnalogOptions {
     bool rail_chase_upstream = true;
     bool hotd_prototype_upstream = true;
     unsigned widescreen_columns = 0;
+    GunStickControl gun_stick_control = GunStickControl::Relative;
 };
 
 struct InputRuntime {
@@ -94,6 +100,7 @@ struct InputRuntime {
     std::array<s16, 2> gun_lightgun_x{};
     std::array<s16, 2> gun_lightgun_y{};
     std::array<bool, 2> gun_lightgun_initialized{};
+    std::array<bool, 2> gun_stick_owns{}; // Frontend source ownership, not machine state.
     std::array<bool, 2> gun_aim_active{};
     std::array<bool, 2> gun_activity{}; // Presentation activity, not serialized game state.
     std::array<bool, 2> gun_aim_offscreen{};

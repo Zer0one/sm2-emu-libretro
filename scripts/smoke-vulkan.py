@@ -38,6 +38,8 @@ def main():
     p.add_argument('--crosshair-timeout', choices=['disabled','1','2','3','4','5','6','7','8','10','15','30','60'], default='disabled')
     p.add_argument('--scale',type=int,choices=range(1,9),default=1)
     p.add_argument('--texture-filter',choices=['faithful','2','4','8','16'],default='faithful')
+    p.add_argument('--texture-filter-method',choices=['sm2','hardware'],default='sm2')
+    p.add_argument('--filter-method-switch-frame',type=int,default=0)
     p.add_argument('--upscale-2d',choices=['faithful','xbr','scalefx'],default='faithful')
     p.add_argument('--context-cycle',type=int,default=0,help='Destroy/recreate the real device before this frame')
     p.add_argument('--av-timing',choices=['native','60hz'],default='native')
@@ -47,6 +49,7 @@ def main():
     p.add_argument('--save-state-test',action='store_true',help='Compare an eight-frame GPU/PCM Save State round-trip')
     a=p.parse_args();assert a.frames>0
     out=a.output.resolve();out.mkdir(parents=True,exist_ok=False);(out/'saves').mkdir()
+    core_sha256=sha(a.core.read_bytes())
     host=C.CDLL(str(a.host.resolve()));core=C.CDLL(str(a.core.resolve()))
     host.sm2_gpu_environment.argtypes=[C.c_uint,C.c_void_p];host.sm2_gpu_environment.restype=C.c_bool
     host.sm2_gpu_start.restype=C.c_bool;host.sm2_gpu_error.restype=C.c_char_p
@@ -60,7 +63,7 @@ def main():
              b'sm2_gun_input':b'analog' if a.gun_inputs else b'hybrid',b'sm2_crosshairs':a.crosshairs.encode() if a.crosshairs else (b'0' if a.gun_inputs else b'auto'),
              b'sm2_crosshair_style':a.crosshair_style.encode(),b'sm2_crosshair_timeout':a.crosshair_timeout.encode(),
              b'sm2_renderer':b'vulkan',b'sm2_internal_resolution':str(a.scale).encode(),
-             b'sm2_texture_filter':a.texture_filter.encode(),b'sm2_upscale_2d':a.upscale_2d.encode(),
+             b'sm2_texture_filter':a.texture_filter.encode(),b'sm2_texture_filter_method':a.texture_filter_method.encode(),b'sm2_upscale_2d':a.upscale_2d.encode(),
              b'sm2_initial_nvram_setup':a.initial_nvram_setup.encode(),
              b'sm2_av_timing':a.av_timing.encode(),b'sm2_timing_overlay':a.timing_overlay.encode()}
     shutdown=False;errors=[];pcm=bytearray();last=b'';frame=0;videos=0;gpu_frames=0;duplicates=0
@@ -125,6 +128,8 @@ def main():
     assert abs(av.timing.fps-(60.0 if a.av_timing!='native' else native_fps))<1e-9
     started=time.monotonic()
     for frame in range(a.frames):
+        if a.filter_method_switch_frame and frame == a.filter_method_switch_frame:
+            options[b'sm2_texture_filter_method'] = b'sm2' if a.texture_filter_method == 'hardware' else b'hardware'
         if a.widescreen_switch_frame and frame == a.widescreen_switch_frame:
             options[b'sm2_widescreen_mode'] = b'expand_3d' if a.widescreen_mode == 'stretch' else b'stretch'
         if a.context_cycle and frame==a.context_cycle:
@@ -150,6 +155,7 @@ def main():
         size = core.retro_serialize_size()
         snapshot = C.create_string_buffer(size)
         assert core.retro_serialize(snapshot, size)
+        (out/"presentation.state").write_bytes(snapshot.raw)
         original_last, original_pcm = last, len(pcm)
         for frame in range(a.frames, a.frames + 8):
             core.retro_run()
@@ -176,7 +182,7 @@ def main():
     report={'hide_shot_flash':a.hide_shot_flash,'gun_inputs':a.gun_inputs,'initial_nvram_setup':a.initial_nvram_setup,'frames':a.frames,'gpu_frames':gpu_frames,'duplicated_frames':duplicates,
         'crosshairs':a.crosshairs,'crosshair_style':a.crosshair_style,'crosshair_timeout':a.crosshair_timeout,
         'aspect_ratio':a.aspect_ratio,'widescreen_mode':a.widescreen_mode,
-        'expected_width':a.expect_width,'widescreen_switch_frame':a.widescreen_switch_frame,'scale':a.scale,'texture_filter':a.texture_filter,'upscale_2d':a.upscale_2d,
+        'expected_width':a.expect_width,'widescreen_switch_frame':a.widescreen_switch_frame,'scale':a.scale,'core_sha256':core_sha256,'texture_filter':a.texture_filter,'texture_filter_method':a.texture_filter_method,'filter_method_switch_frame':a.filter_method_switch_frame,'upscale_2d':a.upscale_2d,
         'av_timing':a.av_timing,'timing_overlay':a.timing_overlay,
         'overlay_updates':len(overlays),'context_cycle':a.context_cycle,
         'context_cycle_hardware_frame':context_cycle_hardware_frame,'state_roundtrip':state_roundtrip,'sync_masks':[7,15,7],

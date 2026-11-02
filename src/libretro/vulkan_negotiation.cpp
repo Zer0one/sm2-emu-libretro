@@ -4,10 +4,42 @@
 #include <vector>
 #include <cstring>
 #include <exception>
+#include <algorithm>
 namespace sm2::libretro {
 namespace {
 retro_log_printf_t logger = nullptr;
 VkDevice negotiated_device = VK_NULL_HANDLE;
+float negotiated_anisotropy = 1.0F;
+uint32_t negotiated_api_version = VK_API_VERSION_1_0;
+struct ExtensionFeatures {
+    VkPhysicalDeviceDynamicRenderingFeaturesKHR                 dynamic_rendering{};
+    VkPhysicalDeviceSynchronization2FeaturesKHR                 synchronization2{};
+    VkPhysicalDeviceShaderDemoteToHelperInvocationFeaturesEXT   demote{};
+    VkPhysicalDeviceExtendedDynamicStateFeaturesEXT             dynamic_state{};
+
+    /// Chain the four, ahead of `next`, and return the head.
+    void* chain(void* next)
+    {
+        dynamic_rendering.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DYNAMIC_RENDERING_FEATURES_KHR;
+        synchronization2.sType  = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SYNCHRONIZATION_2_FEATURES_KHR;
+        demote.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_DEMOTE_TO_HELPER_INVOCATION_FEATURES_EXT;
+        dynamic_state.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTENDED_DYNAMIC_STATE_FEATURES_EXT;
+        dynamic_state.pNext     = next;
+        demote.pNext            = &dynamic_state;
+        synchronization2.pNext  = &demote;
+        dynamic_rendering.pNext = &synchronization2;
+        return &dynamic_rendering;
+    }
+
+    [[nodiscard]] bool all() const
+    {
+        return dynamic_rendering.dynamicRendering == VK_TRUE
+            && synchronization2.synchronization2 == VK_TRUE
+            && demote.shaderDemoteToHelperInvocation == VK_TRUE
+            && dynamic_state.extendedDynamicState == VK_TRUE;
+    }
+};
+
 const VkApplicationInfo* application_info()
 {
     static const VkApplicationInfo info{VK_STRUCTURE_TYPE_APPLICATION_INFO, nullptr,
@@ -23,7 +55,10 @@ bool create_device(retro_vulkan_context* context, VkInstance instance,
 #define INSTANCE(name) const auto name = reinterpret_cast<PFN_##name>(proc(instance, #name)); if (!name) return false
         INSTANCE(vkEnumeratePhysicalDevices);
         INSTANCE(vkGetPhysicalDeviceProperties);
-        INSTANCE(vkGetPhysicalDeviceFeatures2);
+        auto vkGetPhysicalDeviceFeatures2 = reinterpret_cast<PFN_vkGetPhysicalDeviceFeatures2>(proc(instance, "vkGetPhysicalDeviceFeatures2"));
+        if (!vkGetPhysicalDeviceFeatures2)
+            vkGetPhysicalDeviceFeatures2 = reinterpret_cast<PFN_vkGetPhysicalDeviceFeatures2>(proc(instance, "vkGetPhysicalDeviceFeatures2KHR"));
+        if (!vkGetPhysicalDeviceFeatures2) return false;
         INSTANCE(vkGetPhysicalDeviceQueueFamilyProperties);
         INSTANCE(vkEnumerateDeviceExtensionProperties);
         INSTANCE(vkGetDeviceProcAddr);
@@ -42,15 +77,41 @@ bool create_device(retro_vulkan_context* context, VkInstance instance,
         for (auto candidate : candidates) {
             VkPhysicalDeviceProperties properties{};
             vkGetPhysicalDeviceProperties(candidate, &properties);
-            if (properties.apiVersion < VK_API_VERSION_1_3) continue;
+            const uint32_t api = std::min(properties.apiVersion, uint32_t(VK_API_VERSION_1_3));
+            const bool core13 = api >= VK_API_VERSION_1_3;
+            uint32_t extension_count = 0;
+            if (vkEnumerateDeviceExtensionProperties(candidate, nullptr, &extension_count, nullptr) != VK_SUCCESS) continue;
+            std::vector<VkExtensionProperties> props(extension_count);
+            if (vkEnumerateDeviceExtensionProperties(candidate, nullptr, &extension_count, props.data()) != VK_SUCCESS) continue;
+            const auto has_extension = [&](const char* name) {
+                return std::any_of(props.begin(), props.end(), [&](const auto& p) { return std::strcmp(p.extensionName, name) == 0; });
+            };
+            std::vector<const char*> extensions;
+            if (!core13) {
+                bool all_extensions = true;
+                for (const char* name : {VK_KHR_DYNAMIC_RENDERING_EXTENSION_NAME, VK_KHR_SYNCHRONIZATION_2_EXTENSION_NAME,
+                         VK_EXT_SHADER_DEMOTE_TO_HELPER_INVOCATION_EXTENSION_NAME, VK_EXT_EXTENDED_DYNAMIC_STATE_EXTENSION_NAME}) {
+                    if (!has_extension(name)) { all_extensions = false; break; }
+                    extensions.push_back(name);
+                }
+                if (!all_extensions) continue;
+                // Same optional dependency handling as upstream (Turnip may omit multiview).
+                if (api < VK_API_VERSION_1_2)
+                    for (const char* name : {VK_KHR_DEPTH_STENCIL_RESOLVE_EXTENSION_NAME, VK_KHR_CREATE_RENDERPASS_2_EXTENSION_NAME})
+                        if (has_extension(name)) extensions.push_back(name);
+                if (api < VK_API_VERSION_1_1)
+                    for (const char* name : {VK_KHR_MULTIVIEW_EXTENSION_NAME, VK_KHR_MAINTENANCE_2_EXTENSION_NAME})
+                        if (has_extension(name)) extensions.push_back(name);
+            }
+            ExtensionFeatures extension_features;
             VkPhysicalDeviceVulkan13Features available{};
             available.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES;
             VkPhysicalDeviceFeatures2 features{};
             features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
-            features.pNext = &available;
+            features.pNext = core13 ? static_cast<void*>(&available) : extension_features.chain(nullptr);
             vkGetPhysicalDeviceFeatures2(candidate, &features);
-            if (!available.dynamicRendering || !available.synchronization2 ||
-                !available.shaderDemoteToHelperInvocation) continue;
+            if (core13 ? (!available.dynamicRendering || !available.synchronization2 ||
+                !available.shaderDemoteToHelperInvocation) : !extension_features.all()) continue;
             uint32_t count = 0;
             vkGetPhysicalDeviceQueueFamilyProperties(candidate, &count, nullptr);
             std::vector<VkQueueFamilyProperties> queues(count);
@@ -83,16 +144,17 @@ bool create_device(retro_vulkan_context* context, VkInstance instance,
             enabled.dynamicRendering = VK_TRUE;
             enabled.synchronization2 = VK_TRUE;
             enabled.shaderDemoteToHelperInvocation = VK_TRUE;
-            std::vector<const char*> extensions;
-            if (vkEnumerateDeviceExtensionProperties(candidate, nullptr, &count, nullptr) != VK_SUCCESS) continue;
-            std::vector<VkExtensionProperties> props(count);
-            if (vkEnumerateDeviceExtensionProperties(candidate, nullptr, &count, props.data()) != VK_SUCCESS) continue;
-            for (const auto& prop : props)
-                if (std::strcmp(prop.extensionName, "VK_KHR_portability_subset") == 0)
-                    extensions.push_back("VK_KHR_portability_subset");
+            if (has_extension("VK_KHR_portability_subset")) extensions.push_back("VK_KHR_portability_subset");
             VkDeviceCreateInfo info{};
             info.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
-            info.pNext = &enabled;
+            extension_features.dynamic_rendering.dynamicRendering = VK_TRUE;
+            extension_features.synchronization2.synchronization2 = VK_TRUE;
+            extension_features.demote.shaderDemoteToHelperInvocation = VK_TRUE;
+            extension_features.dynamic_state.extendedDynamicState = VK_TRUE;
+            info.pNext = core13 ? static_cast<void*>(&enabled) : extension_features.chain(nullptr);
+            VkPhysicalDeviceFeatures optional{};
+            optional.samplerAnisotropy = features.features.samplerAnisotropy;
+            info.pEnabledFeatures = &optional;
             info.queueCreateInfoCount = static_cast<uint32_t>(queue_infos.size());
             info.pQueueCreateInfos = queue_infos.data();
             info.enabledExtensionCount = static_cast<uint32_t>(extensions.size());
@@ -102,22 +164,33 @@ bool create_device(retro_vulkan_context* context, VkInstance instance,
             const auto get_queue = reinterpret_cast<PFN_vkGetDeviceQueue>(vkGetDeviceProcAddr(device, "vkGetDeviceQueue"));
             // vkGetDeviceQueue is mandatory on every successfully created device.
             negotiated_device = device;
+            negotiated_api_version = api;
+            negotiated_anisotropy = optional.samplerAnisotropy
+                ? properties.limits.maxSamplerAnisotropy : 1.0F;
             context->gpu = candidate; context->device = device;
             context->queue_family_index = graphics;
             context->presentation_queue_family_index = presentation;
             get_queue(device, graphics, 0, &context->queue);
             get_queue(device, presentation, 0, &context->presentation_queue);
-            if (logger) logger(RETRO_LOG_INFO, "[SM2 GPU] Negotiated Vulkan 1.3: %s\n", properties.deviceName);
+            if (logger) logger(RETRO_LOG_INFO, "[SM2 GPU] Negotiated Vulkan %u.%u: %s\n", VK_VERSION_MAJOR(api), VK_VERSION_MINOR(api), properties.deviceName);
             return true;
         }
     } catch (const std::exception& e) {
         if (logger) logger(RETRO_LOG_ERROR, "[SM2 GPU] Device negotiation: %s\n", e.what());
     }
-    if (logger) logger(RETRO_LOG_ERROR, "[SM2 GPU] Vulkan 1.3 with dynamic rendering, synchronization2 and shader demote is required.\n");
+    if (logger) logger(RETRO_LOG_ERROR, "[SM2 GPU] Vulkan dynamic rendering, synchronization2 and shader demote (plus extended dynamic state below 1.3) are required.\n");
     return false;
 }
 }
 bool validate_vulkan_device(VkDevice device) { return device && device == negotiated_device; }
+uint32_t vulkan_device_api_version(VkDevice device)
+{
+    return validate_vulkan_device(device) ? negotiated_api_version : VK_API_VERSION_1_0;
+}
+float vulkan_device_anisotropy(VkDevice device)
+{
+    return validate_vulkan_device(device) ? negotiated_anisotropy : 1.0F;
+}
 bool request_vulkan(retro_environment_t env, retro_hw_context_reset_t reset,
                     retro_hw_context_reset_t destroy, retro_log_printf_t log)
 {
@@ -130,7 +203,7 @@ bool request_vulkan(retro_environment_t env, retro_hw_context_reset_t reset,
     static retro_hw_render_callback hw{};
     hw = {}; hw.context_type = RETRO_HW_CONTEXT_VULKAN;
     hw.context_reset = reset; hw.context_destroy = destroy;
-    hw.version_major = 1; hw.version_minor = 3; hw.cache_context = false;
+    hw.version_major = 1; hw.version_minor = 0; hw.cache_context = false;
     if (!env(RETRO_ENVIRONMENT_SET_HW_RENDER, &hw)) return false;
     static retro_hw_render_context_negotiation_interface_vulkan negotiation{};
     negotiation.interface_type = RETRO_HW_RENDER_CONTEXT_NEGOTIATION_INTERFACE_VULKAN;

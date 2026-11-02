@@ -15,6 +15,8 @@
 #pragma once
 
 #include "render/geometry.h"
+#include "render/filtered_texture.h"
+#include <map>
 #include "render/vk/pass_context.h"
 #include "render/vk/vk_common.h"
 
@@ -86,9 +88,10 @@ public:
     void set_width(u32 width) { m_width = width; }
     void shutdown();
 
-    /// Anisotropic texture-filter quality (0 = faithful single-tap, else the
-    /// tap ceiling). Pushed to the shader each draw; live, no reallocation.
+    /// 0 = Faithful; low byte = anisotropic level; bit 8 = GPU hardware.
+    /// Live: switching method/level rebuilds only presentation texture caches.
     void set_texture_quality(u32 quality) { m_texture_quality = quality; }
+    const char* take_filter_notice() { const auto* notice = m_filter_notice; m_filter_notice = nullptr; return notice; }
 
     /// Triangulate this frame's polygons, unpack their texture headers, and refresh
     /// whatever machine memory has changed since this frame last ran.
@@ -152,6 +155,15 @@ private:
         VkDeviceSize  size       = 0;
     };
 
+    struct HardwareTexture {
+        VkImage image = VK_NULL_HANDLE;
+        VmaAllocation allocation = nullptr;
+        VkImageView view = VK_NULL_HANDLE;
+        VkSampler sampler = VK_NULL_HANDLE;
+        VkDescriptorSet set = VK_NULL_HANDLE;
+        HostBuffer staging;
+    };
+
     /// Everything one frame in flight needs of its own.
     ///
     /// The machine's memory is duplicated per frame rather than shared because
@@ -188,6 +200,13 @@ private:
         VkImageView   stencil_view  = VK_NULL_HANDLE;
 
         VkDescriptorSet polygon_set   = VK_NULL_HANDLE;
+        VkDescriptorSet filtered_default = VK_NULL_HANDLE;
+        VkDescriptorPool filtered_pool = VK_NULL_HANDLE;
+        std::map<FilteredTextureKey, HardwareTexture> filtered;
+        std::vector<VkDescriptorSet> filtered_sets;
+        u64 filtered_generation = 0;
+        u32 filtered_quality = 0;
+        usize filtered_bytes = 0;
 
         /// Change counters of the machine data this frame's copies were made from.
         /// Zero means never copied, and the machine's counters start at one.
@@ -195,6 +214,10 @@ private:
         u64 table_generation   = 0;
     };
 
+    void clear_filtered(Frame& target);
+    void prepare_filtered(const hw::Model2MachineBase& machine);
+    void create_filtered(Frame& target, const PolyParams& p, HardwareTexture& texture,
+                         const FilteredTexture& data);
     [[nodiscard]] bool create_frames();
     [[nodiscard]] bool create_host_buffer(VkDeviceSize       size,
                                           VkBufferUsageFlags usage,
@@ -245,6 +268,10 @@ private:
     VkSampler             m_decoded_sampler    = VK_NULL_HANDLE;
     VkDescriptorPool      m_pool               = VK_NULL_HANDLE;
     VkDescriptorSetLayout m_polygon_set_layout = VK_NULL_HANDLE;
+    VkDescriptorSetLayout m_filtered_set_layout = VK_NULL_HANDLE;
+    std::map<std::array<u32, 3>, VkSampler> m_hardware_samplers;
+    bool m_filtered_warned = false;
+    const char* m_filter_notice = nullptr;
 
     VkDescriptorSetLayout m_decode_set_layout = VK_NULL_HANDLE;
     VkPipelineLayout      m_decode_layout     = VK_NULL_HANDLE;
@@ -265,7 +292,7 @@ private:
     /// Raster width in native pixels: kWidth, or wider in widescreen.
     u32 m_width = kWidth;
 
-    u32 m_texture_quality = 0;  ///< 0 = faithful single-tap, else tap ceiling
+    u32 m_texture_quality = 0;  ///< 0 = Faithful; low byte = level; bit 8 = hardware
 };
 
 }  // namespace sm2::render::vk

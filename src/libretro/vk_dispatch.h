@@ -50,7 +50,9 @@ inline PFN_vkResetCommandBuffer vkResetCommandBuffer = nullptr;
 inline PFN_vkResetFences vkResetFences = nullptr;
 inline PFN_vkUpdateDescriptorSets vkUpdateDescriptorSets = nullptr;
 inline PFN_vkWaitForFences vkWaitForFences = nullptr;
+inline PFN_vkGetDeviceProcAddr vkGetDeviceProcAddr = nullptr;
 inline void load_vk_dispatch(const retro_hw_render_interface_vulkan& vk) {
+    vkGetDeviceProcAddr = vk.get_device_proc_addr;
     vkCmdUpdateBuffer = reinterpret_cast<PFN_vkCmdUpdateBuffer>(vk.get_device_proc_addr(vk.device, "vkCmdUpdateBuffer"));
     if (!vkCmdUpdateBuffer) throw std::runtime_error("Missing frontend Vulkan function: vkCmdUpdateBuffer");
     vkCmdFillBuffer = reinterpret_cast<PFN_vkCmdFillBuffer>(vk.get_device_proc_addr(vk.device, "vkCmdFillBuffer"));
@@ -62,6 +64,7 @@ inline void load_vk_dispatch(const retro_hw_render_interface_vulkan& vk) {
     vkBeginCommandBuffer = reinterpret_cast<PFN_vkBeginCommandBuffer>(vk.get_device_proc_addr(vk.device, "vkBeginCommandBuffer"));
     if (!vkBeginCommandBuffer) throw std::runtime_error("Missing frontend Vulkan function: vkBeginCommandBuffer");
     vkCmdBeginRendering = reinterpret_cast<PFN_vkCmdBeginRendering>(vk.get_device_proc_addr(vk.device, "vkCmdBeginRendering"));
+    if (!vkCmdBeginRendering) vkCmdBeginRendering = reinterpret_cast<PFN_vkCmdBeginRendering>(vk.get_device_proc_addr(vk.device, "vkCmdBeginRenderingKHR"));
     if (!vkCmdBeginRendering) throw std::runtime_error("Missing frontend Vulkan function: vkCmdBeginRendering");
     vkCmdBindDescriptorSets = reinterpret_cast<PFN_vkCmdBindDescriptorSets>(vk.get_device_proc_addr(vk.device, "vkCmdBindDescriptorSets"));
     if (!vkCmdBindDescriptorSets) throw std::runtime_error("Missing frontend Vulkan function: vkCmdBindDescriptorSets");
@@ -78,8 +81,10 @@ inline void load_vk_dispatch(const retro_hw_render_interface_vulkan& vk) {
     vkCmdDraw = reinterpret_cast<PFN_vkCmdDraw>(vk.get_device_proc_addr(vk.device, "vkCmdDraw"));
     if (!vkCmdDraw) throw std::runtime_error("Missing frontend Vulkan function: vkCmdDraw");
     vkCmdEndRendering = reinterpret_cast<PFN_vkCmdEndRendering>(vk.get_device_proc_addr(vk.device, "vkCmdEndRendering"));
+    if (!vkCmdEndRendering) vkCmdEndRendering = reinterpret_cast<PFN_vkCmdEndRendering>(vk.get_device_proc_addr(vk.device, "vkCmdEndRenderingKHR"));
     if (!vkCmdEndRendering) throw std::runtime_error("Missing frontend Vulkan function: vkCmdEndRendering");
     vkCmdPipelineBarrier2 = reinterpret_cast<PFN_vkCmdPipelineBarrier2>(vk.get_device_proc_addr(vk.device, "vkCmdPipelineBarrier2"));
+    if (!vkCmdPipelineBarrier2) vkCmdPipelineBarrier2 = reinterpret_cast<PFN_vkCmdPipelineBarrier2>(vk.get_device_proc_addr(vk.device, "vkCmdPipelineBarrier2KHR"));
     if (!vkCmdPipelineBarrier2) throw std::runtime_error("Missing frontend Vulkan function: vkCmdPipelineBarrier2");
     vkCmdPushConstants = reinterpret_cast<PFN_vkCmdPushConstants>(vk.get_device_proc_addr(vk.device, "vkCmdPushConstants"));
     if (!vkCmdPushConstants) throw std::runtime_error("Missing frontend Vulkan function: vkCmdPushConstants");

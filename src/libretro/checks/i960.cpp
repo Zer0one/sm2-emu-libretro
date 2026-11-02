@@ -5,6 +5,9 @@
 #include <array>
 #include <bit>
 #include <cstdio>
+#include <cfenv>
+#include <cmath>
+#include <limits>
 #include <cstring>
 #include <stdexcept>
 #include <vector>
@@ -18,6 +21,8 @@ struct Memory : cpu::Bus {
     unsigned accesses=0;
     unsigned fetches=0;
     bool stop_on_write=false;
+    bool stable_reads=false;
+    bool read_stable(u32 a) const override { return stable_reads && a>=4096; }
     u8 read8(u32 a) override {return data.at(a);}
     u16 read16(u32 a) override {u16 v;std::memcpy(&v,&data.at(a),2);return v;}
     u32 read32(u32 a) override {
@@ -64,6 +69,34 @@ int main() {
             p.execute();
             check(p.cpu.reg(17)==456,"The CPU resumes at the next instruction");
         }
+        {
+            Program fast, slow;
+            for (Program* p : {&fast, &slow}) {
+                p->memory.stable_reads = p == &fast;
+                p->instruction(0x90803000); p->instruction(4096); // ld absolute, g0
+                p->instruction(regop(0x59,0,17,1,17)|0x800); // addo 1,g1,g1
+                p->instruction(0x08fffff4); // branch relative to its instruction address
+            }
+            for (const s32 slice : {1000, 37, 4096, 7}) {
+                fast.memory.write32(4096,static_cast<u32>(slice));
+                slow.memory.write32(4096,static_cast<u32>(slice));
+                check(fast.cpu.run(slice)==slow.cpu.run(slice), "Spin skip preserves consumed cycles");
+                check(fast.cpu.ip()==slow.cpu.ip() && fast.cpu.instructions()==slow.cpu.instructions(),
+                      "Spin skip preserves PC and retired instruction count");
+                for (int r=0;r<32;++r) check(fast.cpu.reg(r)==slow.cpu.reg(r), "Spin skip preserves every register");
+            }
+            check(fast.memory.accesses < slow.memory.accesses/4, "Stable polling executes fewer actual reads");
+            // Installing a trace after a loop was optimized must observe every instruction.
+            unsigned traced=0;
+            fast.cpu.set_trace_hook([](void* context,u32,u32) { ++*static_cast<unsigned*>(context); },&traced);
+            const u64 previous=fast.cpu.instructions(); fast.cpu.run(1000);
+            check(traced==fast.cpu.instructions()-previous, "Tracing disables existing loop acceleration");
+            std::vector<u8> state; Archive save(state); fast.cpu.serialize(save);
+            Archive load(state.data(),state.size());fast.cpu.serialize(load);
+            check(!load.failed(), "Transient spin caches add no serialized fields");
+            fast.cpu.reset(); slow.cpu.reset();
+            check(fast.cpu.run(1000)==slow.cpu.run(1000), "Reset clears spin timing and analysis");
+        }
         for(unsigned bytes : {0u,3u,4u,7u,8u}) {
             Program p;p.constant(16,123);
             p.cpu.bind_fetch_window(0,256,p.memory.data.data()+256,bytes,8);
@@ -101,14 +134,84 @@ int main() {
             restored.cpu.reset();restored.execute();
             check(restored.memory.fetches==2,"Unbinding a window restores bus fetches");
         }
-        for(bool even : {false,true}) {
-            Program p;p.cpu.set_round_nearest_even(even);
-            p.constant(16,std::bit_cast<u32>(2.5f));
-            p.instruction(regop(0x6c,0,17,16));
-            p.constant(18,std::bit_cast<u32>(-2.5f));
-            p.instruction(regop(0x6c,0,19,18));p.execute();
-            check(p.cpu.reg(17)==(even?2u:3u),"Positive rounding convention is preserved");
-            check(p.cpu.reg(19)==u32(even?-2:-3),"Negative rounding convention is preserved");
+        {
+            struct HostRoundingGuard {
+                int original = std::fegetround();
+                ~HostRoundingGuard() { (void)std::fesetround(original); }
+            } guard;
+            // Execute the real opcodes, including modac to select each guest
+            // mode. Only roundrl takes a register pair as its real input;
+            // cvtril takes a single real input and produces a 64-bit integer.
+            const auto rounded = [](unsigned op, unsigned mode, double value) {
+                Program p;
+                p.constant(24, 0xc0000000u); p.constant(25, mode << 30);
+                p.instruction(regop(0x64, 5, 26, 24, 25));
+                if (op == 1) {
+                    const u64 bits = std::bit_cast<u64>(value);
+                    p.constant(16, u32(bits)); p.constant(17, u32(bits >> 32));
+                } else p.constant(16, std::bit_cast<u32>(float(value)));
+                const unsigned major[] = {0x68, 0x69, 0x6c, 0x6c};
+                const unsigned minor[] = {0xb, 0xb, 0, 1};
+                p.instruction(regop(major[op], minor[op], 20, 16));
+                p.execute();
+                return u64(p.cpu.reg(20)) | (u64(p.cpu.reg(21)) << 32);
+            };
+            struct RoundingCase { double value; std::array<double, 4> expected; };
+            const RoundingCase cases[] = {
+                {0.0, {0.0, 0.0, 0.0, 0.0}},
+                {-0.0, {-0.0, -0.0, -0.0, -0.0}},
+                {0.5, {0.0, 0.0, 1.0, 0.0}},
+                {-0.5, {-0.0, -1.0, -0.0, -0.0}},
+                {2.5, {2.0, 2.0, 3.0, 2.0}},
+                {3.5, {4.0, 3.0, 4.0, 3.0}},
+                {-2.5, {-2.0, -3.0, -2.0, -2.0}},
+                {-3.5, {-4.0, -4.0, -3.0, -3.0}},
+                {0.25, {0.0, 0.0, 1.0, 0.0}},
+                {-0.25, {-0.0, -1.0, -0.0, -0.0}},
+                {10922.5, {10922.0, 10922.0, 10923.0, 10922.0}},
+                {68840.5, {68840.0, 68840.0, 68841.0, 68840.0}},
+            };
+            unsigned tested = 0;
+            for (int host : {FE_TONEAREST, FE_DOWNWARD, FE_UPWARD, FE_TOWARDZERO}) {
+                check(std::fesetround(host) == 0, "Host rounding mode is available");
+                for (unsigned mode = 0; mode < 4; ++mode) {
+                    for (unsigned op = 0; op < 4; ++op) {
+                        for (const auto& item : cases) {
+                            const u64 result = rounded(op, mode, item.value);
+                            const double expected = item.expected[mode];
+                            u64 bits;
+                            if (op == 0) bits = std::bit_cast<u32>(float(expected));
+                            else if (op == 1) bits = std::bit_cast<u64>(expected);
+                            else if (op == 2) bits = u32(s32(expected));
+                            else bits = std::bit_cast<u64>(s64(expected));
+                            check(result == bits, "All four opcodes honor the guest mode, including signed zero and Intel ties");
+                            check(std::fegetround() == host, "i960 rounding must not change the host/frontend rounding mode");
+                            ++tested;
+                        }
+                    }
+                    // Non-finite real-to-integer conversion is outside this
+                    // change; test non-finites only on the real-result opcodes.
+                    for (unsigned op : {0u, 1u}) for (double value : {
+                        std::numeric_limits<double>::infinity(),
+                        -std::numeric_limits<double>::infinity(),
+                        std::numeric_limits<double>::quiet_NaN()}) {
+                        const u64 bits = rounded(op, mode, value);
+                        const double actual = op ? std::bit_cast<double>(bits)
+                            : double(std::bit_cast<float>(u32(bits)));
+                        check(std::isnan(value) ? std::isnan(actual) : actual == value,
+                              "roundr/roundrl preserve infinities and NaN");
+                        check(std::fegetround() == host, "Non-finite rounding leaves the host mode unchanged");
+                        ++tested;
+                    }
+                    for (double value : {4503599627370497.0, -4503599627370497.0,
+                                         std::numeric_limits<double>::max()}) {
+                        check(rounded(1, mode, value) == std::bit_cast<u64>(value),
+                              "Large integral doubles pass through roundrl without loss");
+                        ++tested;
+                    }
+                }
+            }
+            std::printf("i960 rounding: %u opcode cases, all guest/host modes passed\n", tested);
         }
         for(unsigned carry : {0u,2u}) {
             Program p;p.constant(16,7);p.constant(17,10);

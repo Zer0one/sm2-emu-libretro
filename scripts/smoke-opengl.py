@@ -20,6 +20,7 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     for key in ['core','host','system','rom','output']:p.add_argument('--'+key,type=Path,required=True)
     p.add_argument('--frames',type=int,default=1800)
+    p.add_argument('--initial-state',type=Path)
     p.add_argument('--aspect-ratio', choices=['auto','4_3','16_9'], default='auto')
     p.add_argument('--widescreen-mode', choices=['stretch','expand_3d'], default='stretch')
     p.add_argument('--expect-width', type=int, default=496, help='Expected native framebuffer width')
@@ -35,6 +36,8 @@ def main():
     p.add_argument('--crosshair-timeout', choices=['disabled','1','2','3','4','5','6','7','8','10','15','30','60'], default='disabled')
     p.add_argument('--scale',type=int,choices=range(1,9),default=1)
     p.add_argument('--texture-filter',choices=['faithful','2','4','8','16'],default='faithful')
+    p.add_argument('--texture-filter-method',choices=['sm2','hardware'],default='sm2')
+    p.add_argument('--filter-method-switch-frame',type=int,default=0)
     p.add_argument('--upscale-2d',choices=['faithful','xbr','scalefx'],default='faithful')
     p.add_argument('--context-cycle',type=int,default=0)
     p.add_argument('--context-loss-cycle',type=int,default=0)
@@ -44,6 +47,7 @@ def main():
     p.add_argument('--exercise',action='store_true')
     a=p.parse_args();assert a.frames>0 and not(a.context_cycle and a.context_loss_cycle)
     out=a.output.resolve();out.mkdir(parents=True,exist_ok=False);(out/'saves').mkdir()
+    core_sha256=sha(a.core.read_bytes())
     host=C.CDLL(str(a.host.resolve()));core=C.CDLL(str(a.core.resolve()))
     host.sm2_gl_set_es.argtypes=[C.c_bool];host.sm2_gl_set_es(a.api=='gles')
     host.sm2_gl_environment.argtypes=[C.c_uint,C.c_void_p];host.sm2_gl_environment.restype=C.c_bool
@@ -58,7 +62,7 @@ def main():
              b'sm2_gun_input':b'analog' if a.gun_inputs else b'hybrid',b'sm2_crosshairs':a.crosshairs.encode() if a.crosshairs else (b'0' if a.gun_inputs else b'auto'),
              b'sm2_crosshair_style':a.crosshair_style.encode(),b'sm2_crosshair_timeout':a.crosshair_timeout.encode(),
              b'sm2_renderer':b'opengl',b'sm2_internal_resolution':str(a.scale).encode(),
-             b'sm2_texture_filter':a.texture_filter.encode(),b'sm2_upscale_2d':a.upscale_2d.encode(),
+             b'sm2_texture_filter':a.texture_filter.encode(),b'sm2_texture_filter_method':a.texture_filter_method.encode(),b'sm2_upscale_2d':a.upscale_2d.encode(),
              b'sm2_initial_nvram_setup':a.initial_nvram_setup.encode(),
              b'sm2_av_timing':a.av_timing.encode(),b'sm2_timing_overlay':a.timing_overlay.encode()}
     shutdown=False;errors=[];pcm=bytearray();last=b'';frame=0;videos=0;gl_frames=0;duplicates=0
@@ -121,10 +125,21 @@ def main():
     game=Game(str(a.rom.resolve()).encode(),None,0,None)
     core.retro_init();assert core.retro_load_game(C.byref(game))
     assert host.sm2_gl_start(),host.sm2_gl_error()
+    if a.initial_state:
+        # Initialize frontend SRAM before restoring the requested scene.
+        core.retro_run()
+        image = a.initial_state.read_bytes()
+        core.retro_unserialize.argtypes = [C.c_void_p, C.c_size_t]
+        core.retro_unserialize.restype = C.c_bool
+        snapshot = C.create_string_buffer(image)
+        assert core.retro_unserialize(snapshot, len(image))
+        pcm.clear(); last = b''; videos = gl_frames = duplicates = 0
     av=AV();core.retro_get_system_av_info(C.byref(av));native_fps=25000000/434600
     assert abs(av.timing.fps-(60 if a.av_timing!='native' else native_fps))<1e-9
     started=time.monotonic()
     for frame in range(a.frames):
+        if a.filter_method_switch_frame and frame == a.filter_method_switch_frame:
+            options[b'sm2_texture_filter_method'] = b'sm2' if a.texture_filter_method == 'hardware' else b'hardware'
         if a.widescreen_switch_frame and frame == a.widescreen_switch_frame:
             options[b'sm2_widescreen_mode'] = b'expand_3d' if a.widescreen_mode == 'stretch' else b'stretch'
         if a.context_cycle and frame==a.context_cycle:
@@ -153,7 +168,7 @@ def main():
     report={'hide_shot_flash':a.hide_shot_flash,'gun_inputs':a.gun_inputs,'initial_nvram_setup':a.initial_nvram_setup,'frames':a.frames,'gl_frames':gl_frames,'duplicated_frames':duplicates,'api':a.api,'crosshairs':a.crosshairs,'crosshair_style':a.crosshair_style,'crosshair_timeout':a.crosshair_timeout,
         'aspect_ratio':a.aspect_ratio,'widescreen_mode':a.widescreen_mode,
         'expected_width':a.expect_width,'widescreen_switch_frame':a.widescreen_switch_frame,'scale':a.scale,
-        'texture_filter':a.texture_filter,'upscale_2d':a.upscale_2d,
+        'initial_state':bool(a.initial_state),'core_sha256':core_sha256,'texture_filter':a.texture_filter,'texture_filter_method':a.texture_filter_method,'filter_method_switch_frame':a.filter_method_switch_frame,'upscale_2d':a.upscale_2d,
         'av_timing':a.av_timing,'timing_overlay':a.timing_overlay,'overlay_updates':len(overlays),
         'context_cycle':a.context_cycle,'context_loss_cycle':a.context_loss_cycle,
         'cycle_hardware_frame':cycle_hardware_frame,'gpu_seconds':elapsed,'audio_frames':len(pcm)//4,

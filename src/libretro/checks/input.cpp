@@ -2227,7 +2227,47 @@ int main()
     check(inputs.in1 == 0xfe && inputs.in2 == 0xfe,
           "Explicit legacy external metadata retains its declared P2 trigger route");
 
+    // Absolute stick aim uses the same native mapping as the relative cursor.
+    // Cover both serial lightguns and positional gun hardware, including P2.
+    for (const auto* gun_game : {vcop2, bel, gunblade, rchase2}) {
+        runtime = {};
+        pressed = {}; axes = {}; mouse_axes = {}; mouse_buttons = {};
+        lightgun_axes = {}; lightgun_buttons = {};
+        libretro::SpecialAnalogOptions absolute;
+        absolute.gun_stick_control = libretro::GunStickControl::Absolute;
+        const auto poll = [&](libretro::GunInputMode mode) {
+            libretro::poll_input(inputs, *gun_game, devices, runtime, true, state,
+                mode, true, {}, {}, true, false, absolute);
+        };
+        axes[0][0] = {-32768, 32767};
+        axes[1][0] = {32767, -32768};
+        poll(libretro::GunInputMode::AnalogSticks);
+        check(runtime.gun_cursor_x == std::array<int, 2>{0, 495}
+                  && runtime.gun_cursor_y == std::array<int, 2>{383, 0},
+              "Absolute stick covers all screen endpoints independently for P1 and P2");
+        poll(libretro::GunInputMode::AnalogSticks);
+        check(runtime.gun_cursor_x[0] == 0 && runtime.gun_cursor_y[0] == 383,
+              "Held absolute stick selects a position without accumulating motion");
+        axes = {};
+        poll(libretro::GunInputMode::MouseAnalog);
+        check(runtime.gun_cursor_x == std::array<int, 2>{248, 248}
+                  && runtime.gun_cursor_y == std::array<int, 2>{192, 192},
+              "Releasing an active absolute stick returns both guns to centre");
+        mouse_axes[0] = {30, -20};
+        poll(libretro::GunInputMode::MouseAnalog);
+        mouse_axes = {};
+        poll(libretro::GunInputMode::MouseAnalog);
+        check(runtime.gun_cursor_x[0] == 278 && runtime.gun_cursor_y[0] == 172,
+              "Mouse takes ownership and an idle absolute stick leaves its position intact");
+        lightgun_axes[0] = {-32768, 32767};
+        axes[0][0] = {32767, -32768};
+        poll(libretro::GunInputMode::Hybrid);
+        check(runtime.gun_cursor_x[0] == 0 && runtime.gun_cursor_y[0] == 383,
+              "Active Lightgun retains Standard priority over absolute stick aim");
+    }
+
     runtime = {};
+    axes = {}; mouse_axes = {}; lightgun_axes = {};
     lightgun_buttons = {};
     pressed = {1u << RETRO_DEVICE_ID_JOYPAD_A, 0};
     libretro::poll_input(inputs, *vcop2, devices, runtime, true, state,

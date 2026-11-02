@@ -6,13 +6,14 @@
 #include <memory>
 namespace sm2::hw { class Model2MachineBase; }
 namespace sm2::libretro {
-// Requests a frontend-owned Vulkan 1.3 context with the upstream shader features.
+// Requests a frontend-owned Vulkan context: 1.3 features or their KHR/EXT equivalents.
 bool request_vulkan(retro_environment_t env, retro_hw_context_reset_t reset,
                     retro_hw_context_reset_t destroy, retro_log_printf_t log);
 class VulkanRenderer {
 public:
     VulkanRenderer();
     ~VulkanRenderer();
+    const char* take_filter_notice();
     unsigned init(retro_environment_t env, unsigned scale, retro_log_printf_t log);
     void render(hw::Model2MachineBase& machine, retro_video_refresh_t video,
                 const CrosshairState& crosshairs, const TimingOverlayData& timing,
@@ -30,6 +31,7 @@ class OpenGlRenderer {
 public:
     OpenGlRenderer();
     ~OpenGlRenderer();
+    const char* take_filter_notice();
     unsigned init(unsigned scale, bool es, retro_log_printf_t log);
     void abandon_context();
     void render(hw::Model2MachineBase& machine, retro_video_refresh_t video,

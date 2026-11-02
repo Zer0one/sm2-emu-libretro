@@ -33,6 +33,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstring>
+#include <stdexcept>
 
 namespace sm2::render::vk {
 namespace {
@@ -43,7 +44,7 @@ namespace {
 struct PolygonPush {
     float inv_raster[2];
     u32   render_scale;
-    u32   texture_quality;  ///< 0 = faithful; else anisotropic tap ceiling
+    u32   texture_quality;  ///< 0 = Faithful; low byte = level; bit 8 = hardware
 };
 
 /// Bytes of luminance RAM, which is one tone curve per 128 entries.
@@ -143,6 +144,9 @@ void Poly3DPass::shutdown()
     const VmaAllocator allocator = m_context->allocator();
 
     for (Frame& target : m_frames) {
+        clear_filtered(target);
+        if (target.filtered_pool) vkDestroyDescriptorPool(device, target.filtered_pool, nullptr);
+        target.filtered_pool = VK_NULL_HANDLE;
         destroy_host_buffer(&target.vertices);
         destroy_host_buffer(&target.polygons);
         destroy_host_buffer(&target.geometry);
@@ -218,6 +222,12 @@ void Poly3DPass::shutdown()
         vkDestroyDescriptorSetLayout(device, m_polygon_set_layout, nullptr);
         m_polygon_set_layout = VK_NULL_HANDLE;
     }
+    for (const auto& [key, sampler] : m_hardware_samplers) {
+        (void)key; vkDestroySampler(device, sampler, nullptr);
+    }
+    m_hardware_samplers.clear();
+    if (m_filtered_set_layout) vkDestroyDescriptorSetLayout(device, m_filtered_set_layout, nullptr);
+    m_filtered_set_layout = VK_NULL_HANDLE;
     if (m_sampler != VK_NULL_HANDLE) {
         vkDestroySampler(device, m_sampler, nullptr);
         m_sampler = VK_NULL_HANDLE;
@@ -393,6 +403,15 @@ bool Poly3DPass::create_descriptors()
     layout.pBindings    = polygon_bindings;
     SM2_VK_TRY(vkCreateDescriptorSetLayout(device, &layout, nullptr, &m_polygon_set_layout));
 
+    VkDescriptorSetLayoutBinding filtered_binding{};
+    filtered_binding.binding = 0;
+    filtered_binding.descriptorCount = 1;
+    filtered_binding.stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+    filtered_binding.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+    layout.bindingCount = 1;
+    layout.pBindings = &filtered_binding;
+    SM2_VK_TRY(vkCreateDescriptorSetLayout(device, &layout, nullptr, &m_filtered_set_layout));
+
     // The decode pass's own set: the packed sheets it reads, and the decoded
     // image it writes.
     VkDescriptorSetLayoutBinding decode_bindings[2]{};
@@ -422,14 +441,14 @@ bool Poly3DPass::create_descriptors()
     sizes[0].descriptorCount = frames * 4;
     sizes[1].type            = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
     // Per frame: decoded sheets + tone curve (polygon set).
-    sizes[1].descriptorCount = frames * 2;
+    sizes[1].descriptorCount = frames * 3;
     sizes[2].type            = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
     // Per frame: decoded sheets (decode set).
     sizes[2].descriptorCount = frames;
 
     VkDescriptorPoolCreateInfo pool{};
     pool.sType         = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
-    pool.maxSets       = frames * 2;  // polygon + decode, per frame
+    pool.maxSets       = frames * 3;  // polygon + decode, per frame
     pool.poolSizeCount = 3;
     pool.pPoolSizes    = sizes;
     SM2_VK_TRY(vkCreateDescriptorPool(device, &pool, nullptr, &m_pool));
@@ -509,6 +528,18 @@ bool Poly3DPass::create_descriptors()
         writes[6].pBufferInfo    = &buffers[2];
 
         vkUpdateDescriptorSets(device, 7, writes, 0, nullptr);
+        // A valid, immutable descriptor even on the Faithful/shader path. It is
+        // not sampled there, but keeps the shared pipeline layout valid.
+        allocate.pSetLayouts = &m_filtered_set_layout;
+        SM2_VK_TRY(vkAllocateDescriptorSets(device, &allocate, &target.filtered_default));
+        VkWriteDescriptorSet fallback{};
+        fallback.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+        fallback.dstSet = target.filtered_default;
+        fallback.dstBinding = 0;
+        fallback.descriptorCount = 1;
+        fallback.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+        fallback.pImageInfo = &tone;
+        vkUpdateDescriptorSets(device, 1, &fallback, 0, nullptr);
     }
     return true;
 }
@@ -523,8 +554,9 @@ bool Poly3DPass::create_polygon_pipelines()
 
     VkPipelineLayoutCreateInfo layout{};
     layout.sType                  = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
-    layout.setLayoutCount         = 1;
-    layout.pSetLayouts            = &m_polygon_set_layout;
+    const VkDescriptorSetLayout sets[] = {m_polygon_set_layout, m_filtered_set_layout};
+    layout.setLayoutCount         = 2;
+    layout.pSetLayouts            = sets;
     layout.pushConstantRangeCount = 1;
     layout.pPushConstantRanges    = &range;
     SM2_VK_TRY(vkCreatePipelineLayout(device, &layout, nullptr, &m_polygon_layout));
@@ -862,6 +894,7 @@ void Poly3DPass::build(const hw::Model2MachineBase* machine, const hw::Model2Vid
     // doc comment for why this moved out of Poly3DPass rather than staying
     // duplicated per backend.
     m_frame_geometry = render::triangulate(machine, video, &m_capacity_warned);
+    if (machine) prepare_filtered(*machine);
 
     m_vertex_count = static_cast<u32>(m_frame_geometry.vertices.size());
     if (m_vertex_count != 0) {
@@ -872,6 +905,162 @@ void Poly3DPass::build(const hw::Model2MachineBase* machine, const hw::Model2Vid
                     m_frame_geometry.polygons.size() * sizeof(PolyParams));
         std::memcpy(target.geometry.mapped, m_frame_geometry.geometry.data(),
                     m_frame_geometry.geometry.size() * sizeof(PolyGeom));
+    }
+}
+
+void Poly3DPass::clear_filtered(Frame& target)
+{
+    const VkDevice device = m_context->device();
+    for (auto& [key, texture] : target.filtered) {
+        (void)key;
+        destroy_host_buffer(&texture.staging);
+
+        if (texture.view) vkDestroyImageView(device, texture.view, nullptr);
+        if (texture.image) vmaDestroyImage(m_context->allocator(), texture.image, texture.allocation);
+    }
+    target.filtered.clear();
+    target.filtered_bytes = 0;
+    if (target.filtered_pool) vkDestroyDescriptorPool(device, target.filtered_pool, nullptr);
+    target.filtered_pool = VK_NULL_HANDLE;
+}
+
+void Poly3DPass::create_filtered(Frame& target, const PolyParams& p,
+                                HardwareTexture& texture, const FilteredTexture& data)
+{
+    const auto check = [](VkResult result) {
+        if (result != VK_SUCCESS) throw std::runtime_error("Cannot create hardware-filter texture");
+    };
+    const VkDevice device = m_context->device();
+    if (!target.filtered_pool) {
+        VkDescriptorPoolSize size{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, kFilteredTextureCount};
+        VkDescriptorPoolCreateInfo pool{};
+        pool.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
+        pool.maxSets = kFilteredTextureCount; pool.poolSizeCount = 1; pool.pPoolSizes = &size;
+        check(vkCreateDescriptorPool(device, &pool, nullptr, &target.filtered_pool));
+    }
+    VkImageCreateInfo image{};
+    image.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
+    image.imageType = VK_IMAGE_TYPE_2D; image.format = VK_FORMAT_R8G8B8A8_UNORM;
+    image.extent = {p.tex_width, p.tex_height, 1};
+    image.mipLevels = static_cast<u32>(data.mips.size()); image.arrayLayers = 1;
+    image.samples = VK_SAMPLE_COUNT_1_BIT; image.tiling = VK_IMAGE_TILING_OPTIMAL;
+    image.usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+    VmaAllocationCreateInfo allocation{}; allocation.usage = VMA_MEMORY_USAGE_GPU_ONLY;
+    check(vmaCreateImage(m_context->allocator(), &image, &allocation,
+                         &texture.image, &texture.allocation, nullptr));
+    VkImageViewCreateInfo view{};
+    view.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
+    view.image = texture.image; view.viewType = VK_IMAGE_VIEW_TYPE_2D;
+    view.format = image.format; view.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, image.mipLevels, 0, 1};
+    check(vkCreateImageView(device, &view, nullptr, &texture.view));
+    VkSamplerCreateInfo sampler{};
+    sampler.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
+    sampler.magFilter = sampler.minFilter = VK_FILTER_LINEAR;
+    sampler.mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR;
+    const auto wrap = [](u32 flags, u32 smooth, u32 mirror) {
+        return !(flags & smooth) ? VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE
+            : (flags & mirror) ? VK_SAMPLER_ADDRESS_MODE_MIRRORED_REPEAT : VK_SAMPLER_ADDRESS_MODE_REPEAT;
+    };
+    sampler.addressModeU = wrap(p.flags, kFlagWrapX, kFlagMirrorX);
+    sampler.addressModeV = wrap(p.flags, kFlagWrapY, kFlagMirrorY);
+    sampler.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+    sampler.anisotropyEnable = VK_TRUE;
+    sampler.maxAnisotropy = std::min(float(m_texture_quality & 255u), m_context->max_sampler_anisotropy());
+    // The image view clamps the mip range. Share at most 36 samplers rather
+    // than consuming one sampler allocation for every texture in every slot.
+    sampler.maxLod = VK_LOD_CLAMP_NONE;
+    const std::array<u32, 3> sampler_key{u32(sampler.addressModeU), u32(sampler.addressModeV), m_texture_quality & 255u};
+    auto found_sampler = m_hardware_samplers.find(sampler_key);
+    if (found_sampler == m_hardware_samplers.end()) {
+        VkSampler handle = VK_NULL_HANDLE;
+        check(vkCreateSampler(device, &sampler, nullptr, &handle));
+        found_sampler = m_hardware_samplers.emplace(sampler_key, handle).first;
+    }
+    texture.sampler = found_sampler->second;
+    if (!create_host_buffer(data.pixels.size(), VK_BUFFER_USAGE_TRANSFER_SRC_BIT, &texture.staging))
+        throw std::runtime_error("Cannot stage hardware-filter texture");
+    std::memcpy(texture.staging.mapped, data.pixels.data(), data.pixels.size());
+    VkImageMemoryBarrier2 barrier{};
+    barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
+    barrier.dstStageMask = VK_PIPELINE_STAGE_2_COPY_BIT;
+    barrier.dstAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
+    barrier.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED; barrier.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+    barrier.srcQueueFamilyIndex = barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    barrier.image = texture.image; barrier.subresourceRange = view.subresourceRange;
+    VkDependencyInfo dependency{};
+    dependency.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
+    dependency.imageMemoryBarrierCount = 1; dependency.pImageMemoryBarriers = &barrier;
+    vkCmdPipelineBarrier2(m_context->cmd(), &dependency);
+    std::vector<VkBufferImageCopy> copies;
+    for (u32 level = 0; level < image.mipLevels; ++level) {
+        const auto& mip = data.mips[level]; VkBufferImageCopy copy{};
+        copy.bufferOffset = mip.offset; copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, level, 0, 1};
+        copy.imageExtent = {mip.width, mip.height, 1}; copies.push_back(copy);
+    }
+    vkCmdCopyBufferToImage(m_context->cmd(), texture.staging.handle, texture.image,
+        VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, image.mipLevels, copies.data());
+    barrier.srcStageMask = barrier.dstStageMask; barrier.srcAccessMask = barrier.dstAccessMask;
+    barrier.dstStageMask = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
+    barrier.dstAccessMask = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT;
+    barrier.oldLayout = barrier.newLayout; barrier.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    vkCmdPipelineBarrier2(m_context->cmd(), &dependency);
+    VkDescriptorSetAllocateInfo set{};
+    set.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
+    set.descriptorPool = target.filtered_pool; set.descriptorSetCount = 1; set.pSetLayouts = &m_filtered_set_layout;
+    check(vkAllocateDescriptorSets(device, &set, &texture.set));
+    VkDescriptorImageInfo descriptor{texture.sampler, texture.view, barrier.newLayout};
+    VkWriteDescriptorSet write{};
+    write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+    write.dstSet = texture.set; write.descriptorCount = 1;
+    write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER; write.pImageInfo = &descriptor;
+    vkUpdateDescriptorSets(device, 1, &write, 0, nullptr);
+}
+
+void Poly3DPass::prepare_filtered(const hw::Model2MachineBase& machine)
+{
+    Frame& target = frame();
+    if ((m_texture_quality & kHardwareTextureFilter) && m_context->max_sampler_anisotropy() < 2) {
+        if (!m_filtered_warned) {
+            m_filter_notice = "GPU anisotropic filtering unavailable; using SM2-Emu Shader";
+            SM2_WARN("%s", m_filter_notice);
+        }
+        m_filtered_warned = true;
+        m_texture_quality &= 255u;
+    }
+    if (target.filtered_generation != machine.texture_generation()
+        || target.filtered_quality != m_texture_quality) {
+        // The frontend has waited for this slot's fence before build(). Other
+        // in-flight slots retain their own resources and descriptor sets.
+        clear_filtered(target);
+        target.filtered_generation = machine.texture_generation();
+        target.filtered_quality = m_texture_quality;
+    }
+    target.filtered_sets.assign(m_frame_geometry.polygons.size(), target.filtered_default);
+    if (!(m_texture_quality & kHardwareTextureFilter)) return;
+    for (usize i = 0; i < m_frame_geometry.polygons.size(); ++i) {
+        const auto& p = m_frame_geometry.polygons[i];
+        if (!(p.flags & kFlagTextured)) continue;
+        const auto key = filtered_texture_key(p);
+        auto found = target.filtered.find(key);
+        if (found == target.filtered.end()) {
+            usize bytes = 0;
+            for (u32 level = 0; level <= ((p.flags >> kMaxLevelShift) & 15); ++level)
+                bytes += usize(p.tex_width >> level) * (p.tex_height >> level) * 4;
+            if (target.filtered.size() >= kFilteredTextureCount
+                || target.filtered_bytes + bytes > kFilteredTextureBudget) {
+                if (!m_filtered_warned) {
+                    m_filter_notice = "GPU texture cache full; remaining textures use SM2-Emu Shader";
+                    SM2_WARN("%s", m_filter_notice);
+                }
+                m_filtered_warned = true; continue;
+            }
+            const auto data = decode_filtered_texture(p, machine.texture_ram(0), machine.texture_ram(1));
+            auto& texture = target.filtered[key];
+            create_filtered(target, p, texture, data);
+            target.filtered_bytes += bytes;
+            found = target.filtered.find(key);
+        }
+        target.filtered_sets[i] = found->second.set;
     }
 }
 
@@ -933,6 +1122,8 @@ void Poly3DPass::draw_polygons()
         vkCmdBindVertexBuffers(cmd, 0, 1, &target.vertices.handle, &offset);
         vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_polygon_layout, 0,
                                 1, &target.polygon_set, 0, nullptr);
+        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_polygon_layout, 1,
+                                1, &target.filtered_default, 0, nullptr);
         vkCmdPushConstants(cmd, m_polygon_layout,
                            VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0,
                            sizeof(push), &push);
@@ -950,7 +1141,29 @@ void Poly3DPass::draw_polygons()
             }
             const VkRect2D vk_scissor = scissor_to_vk(batch.scissor);
             vkCmdSetScissor(cmd, 0, 1, &vk_scissor);
-            vkCmdDraw(cmd, batch.vertex_count, 1, batch.first_vertex, 0);
+            if ((m_texture_quality & kHardwareTextureFilter) == 0) {
+                vkCmdDraw(cmd, batch.vertex_count, 1, batch.first_vertex, 0);
+            } else {
+                // Preserve native draw/stencil order; only split the batch
+                // where its texture changes. No bindless/device feature needed.
+                u32 first = batch.first_vertex;
+                while (first < batch.first_vertex + batch.vertex_count) {
+                    const u32 poly = m_frame_geometry.vertices[first].polygon;
+                    const auto set = target.filtered_sets[poly];
+                    u32 end = first + 1;
+                    while (end < batch.first_vertex + batch.vertex_count
+                        && target.filtered_sets[m_frame_geometry.vertices[end].polygon] == set) ++end;
+                    push.texture_quality = set != target.filtered_default
+                        ? m_texture_quality : (m_texture_quality & 255u);
+                    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_polygon_layout,
+                                            1, 1, &set, 0, nullptr);
+                    vkCmdPushConstants(cmd, m_polygon_layout,
+                        VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
+                        0, sizeof(push), &push);
+                    vkCmdDraw(cmd, end - first, 1, first, 0);
+                    first = end;
+                }
+            }
         }
     }
 

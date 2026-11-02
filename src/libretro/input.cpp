@@ -999,11 +999,33 @@ void poll_input(hw::Inputs& inputs, const rom::GameSpec& game,
             const bool use_lightgun = gun_mode == GunInputMode::Lightgun
                 || (gun_mode == GunInputMode::Hybrid && (lg_moved || lg_action));
             if (use_lightgun) {
+                runtime.gun_stick_owns[p] = false;
                 runtime.gun_cursor_x[p] = static_cast<int>(
                     (static_cast<unsigned>(static_cast<int>(lg_x) + 32768) * (width - 1)) / 65535u);
                 runtime.gun_cursor_y[p] = static_cast<int>(
                     (static_cast<unsigned>(static_cast<int>(lg_y) + 32768) * (height - 1)) / 65535u);
+            } else if (allow_analog
+                       && special_options.gun_stick_control == GunStickControl::Absolute) {
+                const bool mouse_active = mouse_x != 0 || mouse_y != 0
+                    || mouse(RETRO_DEVICE_ID_MOUSE_LEFT) || mouse(RETRO_DEVICE_ID_MOUSE_RIGHT);
+                // Let Mouse take over without an idle stick snapping it back.
+                // Once Stick owns aim, releasing it returns aim to the centre.
+                if (mouse_active) runtime.gun_stick_owns[p] = false;
+                else if (stick_x != 0 || stick_y != 0 || gun_mode == GunInputMode::AnalogSticks)
+                    runtime.gun_stick_owns[p] = true;
+                if (runtime.gun_stick_owns[p]) {
+                    const auto position = [](s16 value, int extent) {
+                        return ((static_cast<int>(value) + 32768) * (extent - 1)
+                                + 32767) / 65535;
+                    };
+                    runtime.gun_cursor_x[p] = position(stick_x, width);
+                    runtime.gun_cursor_y[p] = position(stick_y, height);
+                } else {
+                    runtime.gun_cursor_x[p] += mouse_x;
+                    runtime.gun_cursor_y[p] += mouse_y;
+                }
             } else {
+                runtime.gun_stick_owns[p] = false;
                 runtime.gun_cursor_x[p] += mouse_x + stick_step(stick_x);
                 runtime.gun_cursor_y[p] += mouse_y + stick_step(stick_y);
             }
@@ -1028,8 +1050,10 @@ void poll_input(hw::Inputs& inputs, const rom::GameSpec& game,
                         || (allow_analog && (pressed(RETRO_DEVICE_ID_JOYPAD_A)
                                             || pressed(RETRO_DEVICE_ID_JOYPAD_L)))
                         || lg_reload);
+            const bool stick_activity = special_options.gun_stick_control == GunStickControl::Absolute
+                ? stick_x != 0 || stick_y != 0 : stick_step(stick_x) || stick_step(stick_y);
             runtime.gun_activity[p] = (allow_lightgun && (lg_moved || lg_action)) || mouse_x || mouse_y
-                || stick_step(stick_x) || stick_step(stick_y) || shot || secondary;
+                || stick_activity || shot || secondary;
             const bool offscreen_shot = game.lightgun.present && lg_offscreen && lg_trigger;
             constexpr float mouse_edge = 0.05f;
             const bool mouse_edge_shot = game.lightgun.present

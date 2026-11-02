@@ -208,6 +208,7 @@ struct OpenGlRenderer::Impl {
 
 OpenGlRenderer::OpenGlRenderer() : impl(std::make_unique<Impl>()) {}
 OpenGlRenderer::~OpenGlRenderer() = default;
+const char* OpenGlRenderer::take_filter_notice() { return impl->polygons.take_filter_notice(); }
 unsigned OpenGlRenderer::init(unsigned scale, bool es, retro_log_printf_t log)
 {
     impl->init(scale, es, log ? log : gl_logger);

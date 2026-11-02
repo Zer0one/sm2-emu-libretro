@@ -110,6 +110,7 @@ public:
 
     [[nodiscard]] VkDevice         device()          const override { return m_device; }
     [[nodiscard]] VkPhysicalDevice physical_device() const { return m_physical_device; }
+    float max_sampler_anisotropy() const override { return m_max_anisotropy; }
     [[nodiscard]] VkInstance       instance()        const { return m_instance; }
     [[nodiscard]] VmaAllocator     allocator()       const override { return m_allocator; }
     [[nodiscard]] VkQueue          graphics_queue()  const { return m_graphics_queue; }
@@ -141,6 +142,9 @@ public:
         return m_device_properties;
     }
 
+    /// Negotiated Vulkan version, capped at loader and device support.
+    [[nodiscard]] u32 api_version() const { return m_api_version; }
+
     /// Names of every device that could be selected, for configuration UI.
     [[nodiscard]] static std::vector<std::string> enumerate_device_names();
 
@@ -169,6 +173,8 @@ private:
     VmaAllocator             m_allocator       = nullptr;
 
     VkPhysicalDeviceProperties m_device_properties{};
+    float m_max_anisotropy = 1.0F;
+    u32 m_api_version = VK_API_VERSION_1_3;
 
     u32     m_graphics_family = VK_QUEUE_FAMILY_IGNORED;
     u32     m_present_family  = VK_QUEUE_FAMILY_IGNORED;

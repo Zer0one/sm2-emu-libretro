@@ -214,6 +214,7 @@ void save_frontend_state(u8* destination, const Content& c)
         flags |= c.input_runtime.gun_lightgun_initialized[player] ? 1u << player : 0u;
         flags |= c.input_runtime.gun_aim_active[player] ? 1u << (player + 2) : 0u;
         flags |= c.input_runtime.gun_aim_offscreen[player] ? 1u << (player + 4) : 0u;
+        flags |= c.input_runtime.gun_stick_owns[player] ? 1u << (player + 6) : 0u;
     }
     state_write<u32>(cursor, flags);
     state_write<double>(cursor, c.cadence_accumulator);
@@ -256,6 +257,7 @@ bool load_frontend_state(const u8* source, libretro::InputRuntime& input_runtime
         input_runtime.gun_lightgun_initialized[player] = flags & (1u << player);
         input_runtime.gun_aim_active[player] = flags & (1u << (player + 2));
         input_runtime.gun_aim_offscreen[player] = flags & (1u << (player + 4));
+        input_runtime.gun_stick_owns[player] = flags & (1u << (player + 6));
     }
     cadence_accumulator = state_read<double>(cursor);
     audio_frame_remainder = state_read<u64>(cursor);
@@ -953,7 +955,7 @@ void retro_deinit()
 }
 void retro_get_system_info(retro_system_info* info)
 {
-    if (info) *info = {"SM2-Emu", "0.9.51.2", "zip|7z", true, true};
+    if (info) *info = {"SM2-Emu", "0.9.56.0", "zip|7z", true, true};
 }
 void retro_get_system_av_info(retro_system_av_info* info)
 {
@@ -1300,6 +1302,7 @@ void retro_run()
                     content->timing_overlay_data, content->fps,
                     libretro::texture_filter_quality(), libretro::upscale_2d_mode(),
                     content->wide_columns, wide_background(*content));
+                if (const char* notice = content->gpu->take_filter_notice()) message(RETRO_LOG_WARN, notice, true);
 #else
                 throw std::runtime_error("This core was built without Vulkan support");
 #endif
@@ -1311,6 +1314,7 @@ void retro_run()
                     content->timing_overlay_data, content->fps,
                     libretro::texture_filter_quality(), libretro::upscale_2d_mode(),
                     content->wide_columns, wide_background(*content));
+                if (const char* notice = content->gl->take_filter_notice()) message(RETRO_LOG_WARN, notice, true);
 #else
                 throw std::runtime_error("This core was built without OpenGL support");
 #endif
@@ -1318,9 +1322,16 @@ void retro_run()
         } else
 #endif
         {
-            content->machine->compose_video();
-            if (content->async_renderer && !content->machine->render_test_mode()) {
-                content->async_renderer->wait();
+            // The previous draw still reads decoded tiles/pens: wait before
+            // refreshing them, then compose this frame on the render workers.
+            if (content->async_renderer) content->async_renderer->wait();
+            const bool compose_async = content->async_renderer && !content->machine->render_test_mode();
+            if (compose_async) {
+                if (content->machine->palette_dirty()) {
+                    content->machine->video().refresh_pens();
+                    content->machine->clear_palette_dirty();
+                }
+                content->machine->video().prepare_compose();
                 if (content->async_frame_ready) {
                     content->frame.swap(content->async_frame);
                     finish_software_frame(*content, content->async_crosshairs,
@@ -1330,11 +1341,12 @@ void retro_run()
                 content->async_crosshairs = crosshairs;
                 content->async_timing_overlay_data = content->timing_overlay_data;
                 content->async_fps = content->fps;
-                content->async_renderer->begin(*content->machine, content->async_frame);
+                content->async_renderer->begin(*content->machine, content->async_frame, true);
                 content->async_frame_ready = true;
             } else {
                 // Render-test mode must display the current framebuffer bank,
                 // so it temporarily uses the synchronous path.
+                content->machine->compose_video();
                 if (content->async_renderer) content->async_renderer->wait();
                 content->async_frame_ready = false;
                 content->renderer.render(*content->machine,

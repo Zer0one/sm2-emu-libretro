@@ -149,6 +149,10 @@ function Initialize-TestRoot {
 
     $marker = Join-Path $TestRoot ".codex-sm2-test-root"
     [IO.File]::WriteAllText($marker, "SM2-Emu Libretro isolated Windows test root`r`n", [Text.Encoding]::ASCII)
+
+    # The reusable remote runner validates this marker before staging tests.
+    $runnerMarker = Join-Path $TestRoot ".codex-windows-libretro-test-root"
+    [IO.File]::WriteAllText($runnerMarker, "codex-windows-libretro-test-v1`r`n", [Text.Encoding]::ASCII)
 }
 
 function Show-NetworkSummary {

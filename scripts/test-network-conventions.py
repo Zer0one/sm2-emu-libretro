@@ -41,6 +41,34 @@ class Options(C.Structure):
 class Visibility(C.Structure):
     _fields_ = [('key',C.c_char_p),('visible',C.c_bool)]
 
+def check_network_choice_lists(definitions, version):
+    """F14 aliases are accepted by parsers, never extra selectable values."""
+    checked = 0
+    for key, definition in definitions.items():
+        linked = key.startswith('sm2_linked_cabinets_')
+        roles = key.startswith('sm2_automatic_network_')
+        if not (linked or roles):
+            continue
+        choices = definition['choices']
+        values = [value for value, _ in choices]
+        assert len(values) == len(set(values)), (version, key, choices)
+        assert not any('(alias)' in label.lower() for _, label in choices), (version, key, choices)
+        if key.endswith('_unsupported'):
+            assert values == ['unsupported'], (version, key, choices)
+        elif linked:
+            assert values[0] == '-1' and '0' not in values and '1' not in values, (version, key, choices)
+            assert all(value.isdigit() and 2 <= int(value) <= 9 for value in values[1:]), (version, key, choices)
+            if version >= 2:
+                assert choices[0][1] == '1 Cabinet / Disabled', (version, key, choices)
+                assert sum(label == '1 Cabinet / Disabled' for _, label in choices) == 1
+        else:
+            assert values[0] == '-1' and 'l' not in values and 's' not in values, (version, key, choices)
+            assert all(value in ('-1', '0', 'r') or (value.isdigit() and int(value) > 0)
+                       for value in values), (version, key, choices)
+        checked += 1
+    assert checked > 2, 'All supported and unsupported network definitions must be registered'
+    return checked
+
 class Frontend:
     def __init__(self, core, system, output, version=2, f05=False):
         self.lib=C.CDLL(str(core.resolve()));self.output=output;output.mkdir(parents=True,exist_ok=True)
@@ -166,6 +194,7 @@ def main():
         f=Frontend(args.core,args.system,args.output/f'f05-api{version}',version,True)
         try:
             f.load(args.rom_dir/'vf2.zip');before=f.resets()
+            check_network_choice_lists(f.definitions, version)
             assert not any('network_board' in k for k in f.definitions)
             for key, definition in f.definitions.items():
                 if key.startswith('sm2_linked_cabinets_'):
@@ -174,7 +203,7 @@ def main():
                 if key.startswith('sm2_automatic_network_'):
                     assert definition['label']=='Auto Network Role Settings'
                     game=key.removeprefix('sm2_automatic_network_')
-                    expected='unsupported' if game=='unsupported' else 'r' if game in ('powsledr','vonr') else '1' if game in ('powsledm','powsled') else '0'
+                    expected='unsupported' if game=='unsupported' else '-1'
                     assert definition['default']==expected,(version,key,definition)
             if version==2:
                 assert f.visible['sm2_linked_cabinets_unsupported']

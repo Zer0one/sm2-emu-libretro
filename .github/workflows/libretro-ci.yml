@@ -107,6 +107,7 @@ jobs:
         run: cmake --build build-ci --parallel 3
       - name: Check inputs and Libretro ABI without ROMs
         run: |
+          ./build-ci/bin/sm2-libretro-filtered-texture-checks
           ./build-ci/bin/sm2-libretro-daytona-gtx-checks
           ./build-ci/bin/sm2-libretro-doa-protection-checks
           ./build-ci/bin/sm2-libretro-drive-reply-checks

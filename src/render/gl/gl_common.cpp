@@ -54,6 +54,7 @@ namespace sm2::render::gl {
     F(DeleteSamplers, PFNGLDELETESAMPLERSPROC) \
     F(BindSampler, PFNGLBINDSAMPLERPROC) \
     F(SamplerParameteri, PFNGLSAMPLERPARAMETERIPROC) \
+    F(SamplerParameterf, PFNGLSAMPLERPARAMETERFPROC) \
     F(GenFramebuffers, PFNGLGENFRAMEBUFFERSPROC) \
     F(DeleteFramebuffers, PFNGLDELETEFRAMEBUFFERSPROC) \
     F(BindFramebuffer, PFNGLBINDFRAMEBUFFERPROC) \

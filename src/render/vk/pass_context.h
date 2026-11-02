@@ -10,6 +10,7 @@ public:
     static constexpr u32 kFramesInFlight = 3;
     virtual ~PassContext() = default;
     virtual VkDevice device() const = 0;
+    virtual float max_sampler_anisotropy() const { return 1.0F; }
     virtual VmaAllocator allocator() const = 0;
     virtual VkCommandBuffer cmd() const = 0;
     virtual u32 frame_index() const = 0;

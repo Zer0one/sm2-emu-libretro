@@ -1,4 +1,11 @@
 #version 450
+// Vulkan's demote keeps the quad's derivatives and leaves the stencil alone.
+#ifdef SM2_TARGET_GL
+#define DISCARD discard
+#else
+#extension GL_EXT_demote_to_helper_invocation : require
+#define DISCARD demote
+#endif
 //  ____  __  __  ____         _____ __  __ _   _
 // / ___||  \/  ||___ \       | ____|  \/  | | | |
 // \___ \| |\/| |  __) |_____ |  _| | |\/| | | | |
@@ -60,7 +67,7 @@ layout(push_constant) uniform Push {
 #endif
     vec2 invRaster;
     uint renderScale;    ///< N, 1 at native
-    uint textureQuality; ///< 0 = faithful single-tap; else anisotropic tap ceiling
+    uint textureQuality; ///< 0 = Faithful; low byte = level; bit 8 = GPU hardware
 } pc;
 
 // ---------------------------------------------------------------------------
@@ -103,6 +110,13 @@ layout(std430, set = 0, binding = 1) readonly buffer Luma { uint uLuma[]; };
 /// The colour translation table and the gamma ramp, flattened by the host: shade
 /// across, colour component down, one channel per component of the texel.
 layout(set = 0, binding = 2) uniform sampler2D uTone;
+// Independent textures, containing native intensity/coverage mipmaps. Never
+// filter the packed UINT sheets or bake the polygon-specific tone curve.
+#ifdef SM2_TARGET_GL
+layout(binding = 6) uniform sampler2D uFiltered;
+#else
+layout(set = 1, binding = 0) uniform sampler2D uFiltered;
+#endif
 
 layout(std430, set = 0, binding = 3) readonly buffer Polys { PolyParams uPolygon[]; };
 
@@ -444,7 +458,7 @@ void main()
     const ivec2 nativePix = ivec2(gl_FragCoord.xy) / int(pc.renderScale);
     if ((p.flags & kFlagChecker) != 0u
         && ((nativePix.x ^ nativePix.y) & 1) == 0) {
-        discard;
+        DISCARD;
     }
 
     uint shade;
@@ -476,14 +490,45 @@ void main()
 
         const bool translucent = (p.flags & kFlagTranslucent) != 0u;
 
-        ivec2 texel = sampleMipChain(p, u, v, mml, level, maxLevel, translucent);
+        ivec2 texel;
 
         // Opt-in anisotropic filtering: sample the same mip chain at a few extra
         // points spread along the direction the texture is most stretched in
         // screen space, and average. Faithful (textureQuality == 0) keeps the
-        // single tap above exactly, so it is bit-exact. Only the sample
+        // single centre tap exactly, so it is bit-exact. Only the sample
         // positions change; LOD selection and the stipple are untouched.
-        if (pc.textureQuality > 1u) {
+        if ((pc.textureQuality & 0x100u) != 0u) {
+            const vec2 size = vec2(p.texWidth, p.texHeight);
+            vec2 uv = texelUV / (8.0 * size);
+            vec2 gradX = texelDx / (8.0 * size);
+            vec2 gradY = texelDy / (8.0 * size);
+            // Non-smooth wrapping still repeats coordinates, but clamps the
+            // filter footprint at each seam. Mirroring is sampler-controlled.
+            if ((p.flags & kFlagWrapX) == 0u) {
+                if ((p.flags & kFlagMirrorX) != 0u && mod(uv.x, 2.0) >= 1.0) {
+                    gradX.x = -gradX.x; gradY.x = -gradY.x;
+                }
+                uv.x = (p.flags & kFlagMirrorX) != 0u
+                    ? 1.0 - abs(mod(uv.x, 2.0) - 1.0) : fract(uv.x);
+            }
+            if ((p.flags & kFlagWrapY) == 0u) {
+                if ((p.flags & kFlagMirrorY) != 0u && mod(uv.y, 2.0) >= 1.0) {
+                    gradX.y = -gradX.y; gradY.y = -gradY.y;
+                }
+                uv.y = (p.flags & kFlagMirrorY) != 0u
+                    ? 1.0 - abs(mod(uv.y, 2.0) - 1.0) : fract(uv.y);
+            }
+            const vec2 filtered = textureGrad(uFiltered, uv,
+                gradX, gradY).rg;
+            const float intensity = filtered.y > 0.0 ? filtered.x / filtered.y : 0.0;
+            texel = ivec2(clamp(intensity * 255.0, 0.0, 240.0),
+                          clamp(filtered.y * 128.0, 0.0, 128.0));
+            // Microtextures have their own addressing/rate. Retain that native
+            // overlay rather than inventing mip levels below the base image.
+            if ((p.flags & kFlagMicro) != 0u && mml < 0)
+                texel = lerp2(texel, filterLevel(p, -1, u, v, translucent),
+                              min(-mml >> int(p.microMinLod), 127));
+        } else if (pc.textureQuality > 1u) {
             // The longer screen-space gradient axis is the direction of maximum
             // stretch; step the extra taps along it.
             const vec2 du = texelDx * 32.0;
@@ -495,19 +540,18 @@ void main()
             // Tap count from the stretch ratio, capped by the requested quality.
             const float ratio = sqrt(max(lenx, leny) / max(min(lenx, leny), 1.0));
             const int   taps  = clamp(int(ratio), 2, int(pc.textureQuality));
-            if (taps > 1) {
-                ivec2 sum = texel;
-                int   n   = 1;
-                for (int t = 1; t < taps; ++t) {
-                    // Spread the taps symmetrically across one texel of stretch.
-                    const float off = (float(t) / float(taps - 1) - 0.5);
-                    const int   ou  = u + int(major.x * off);
-                    const int   ov  = v + int(major.y * off);
-                    sum += sampleMipChain(p, ou, ov, mml, level, maxLevel, translucent);
-                    ++n;
-                }
-                texel = sum / n;
+            ivec2 sum = ivec2(0);
+            for (int t = 0; t < taps; ++t) {
+                // Include both endpoints. Replacing the negative endpoint with
+                // an initial centre tap biases the footprint towards one side.
+                const float off = float(2 * t - (taps - 1)) / float(2 * (taps - 1));
+                const int   ou  = u + int(major.x * off);
+                const int   ov  = v + int(major.y * off);
+                sum += sampleMipChain(p, ou, ov, mml, level, maxLevel, translucent);
             }
+            texel = sum / taps;
+        } else {
+            texel = sampleMipChain(p, u, v, mml, level, maxLevel, translucent);
         }
 
         // Translucency is an alpha test, not a blend: this hardware cannot mix two
@@ -515,7 +559,7 @@ void main()
         // the stencil fill mask unclaimed, so whatever is further away still gets
         // its chance at the pixel.
         if (translucent && texel.y < kAlphaThreshold) {
-            discard;
+            DISCARD;
         }
 
         // The filtered texel has eight bits but the tone curve has 128 entries, so

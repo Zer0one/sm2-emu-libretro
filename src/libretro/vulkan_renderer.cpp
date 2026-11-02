@@ -19,6 +19,8 @@
 
 namespace sm2::libretro {
 bool validate_vulkan_device(VkDevice device);
+float vulkan_device_anisotropy(VkDevice device);
+uint32_t vulkan_device_api_version(VkDevice device);
 namespace {
 void check(VkResult result, const char* operation)
 {
@@ -83,6 +85,7 @@ struct VulkanRenderer::Impl final : render::vk::PassContext {
     // The frontend sync index is independent of the upstream three-frame ring.
     std::array<Output, 32> outputs{};
     VkDevice device() const override { return vk->device; }
+    float max_sampler_anisotropy() const override { return vulkan_device_anisotropy(device()); }
     VmaAllocator allocator() const override { return alloc; }
     VkCommandBuffer cmd() const override { return commands[slot]; }
     unsigned frame_index() const override { return slot; }
@@ -124,6 +127,8 @@ struct VulkanRenderer::Impl final : render::vk::PassContext {
             throw std::runtime_error("Frontend did not enable the required Vulkan shader features");
         // Resolve from this frontend's loader, never a second system Vulkan loader.
         load_vk_dispatch(*iface);
+        if (!render::vk::load_device_functions(iface->device))
+            throw std::runtime_error("Required Vulkan core/extension entry points are unavailable");
         vk = iface;
         VkPhysicalDeviceProperties props{};
         vkGetPhysicalDeviceProperties(vk->gpu, &props);
@@ -149,7 +154,7 @@ struct VulkanRenderer::Impl final : render::vk::PassContext {
         functions.vkGetInstanceProcAddr = vk->get_instance_proc_addr;
         functions.vkGetDeviceProcAddr = vk->get_device_proc_addr;
         VmaAllocatorCreateInfo info{};
-        info.vulkanApiVersion = VK_API_VERSION_1_3;
+        info.vulkanApiVersion = vulkan_device_api_version(vk->device);
         info.instance = vk->instance; info.physicalDevice = vk->gpu; info.device = device();
         info.pVulkanFunctions = &functions;
         check(vmaCreateAllocator(&info, &alloc), "Create GPU allocator");
@@ -170,12 +175,12 @@ struct VulkanRenderer::Impl final : render::vk::PassContext {
             throw std::runtime_error("Cannot initialize upstream Vulkan passes");
         ImGuiVkLoader imgui_loader{*vk, log};
         missing_imgui_vk_function = nullptr;
-        if (!ImGui_ImplVulkan_LoadFunctions(VK_API_VERSION_1_3, imgui_vk_proc,
+        if (!ImGui_ImplVulkan_LoadFunctions(vulkan_device_api_version(vk->device), imgui_vk_proc,
                                             &imgui_loader))
             throw std::runtime_error(std::string("Cannot load Dear ImGui Vulkan function: ")
                 + (missing_imgui_vk_function ? missing_imgui_vk_function : "unknown"));
         ImGui_ImplVulkan_InitInfo imgui{};
-        imgui.ApiVersion = VK_API_VERSION_1_3;
+        imgui.ApiVersion = vulkan_device_api_version(vk->device);
         imgui.Instance = vk->instance;
         imgui.PhysicalDevice = vk->gpu;
         imgui.Device = device();
@@ -332,6 +337,7 @@ struct VulkanRenderer::Impl final : render::vk::PassContext {
 };
 VulkanRenderer::VulkanRenderer() : impl(std::make_unique<Impl>()) {}
 VulkanRenderer::~VulkanRenderer() = default;
+const char* VulkanRenderer::take_filter_notice() { return impl->polygons.take_filter_notice(); }
 unsigned VulkanRenderer::init(retro_environment_t env, unsigned scale, retro_log_printf_t log)
 {
     impl->init(env, scale, log);
