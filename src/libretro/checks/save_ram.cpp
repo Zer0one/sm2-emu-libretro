@@ -1165,7 +1165,7 @@ int main()
             {"topskatrj", "topskatr"}, {"topskatru", "topskatr"},
             {"topskatruo", "topskatr"}, {"vcopa", "vcop"},
             {"vonj", "von"}, {"vonr", "von"}, {"vonu", "von"},
-            {"zerogunaj", "zeroguna"}, {"zerogunj", "zerogun"},
+            {"zerogunj", "zerogun"},
             {"daytonase", "daytona"}, {"indy500to", "indy500"},
             {"manxttc", "manxtt"},
             {"doaa", "doa"},
@@ -1173,8 +1173,8 @@ int main()
             {"dynamcopb", "dynamcop"}, {"dynamcopc", "dynamcop"},
             {"vf2b", "vf2"},
         };
-        expect(std::size(parent_catalog_clones) == 31,
-               "31 clone Service Menus reuse the reviewed parent catalog");
+        expect(std::size(parent_catalog_clones) == 30,
+               "30 clone Service Menus reuse the reviewed parent catalog");
         for (const auto& [clone, parent] : parent_catalog_clones) {
             expect_game(libretro::nvram::options_for_game(clone).empty(), clone,
                         "parent-compatible clone does not shadow the parent catalog");
@@ -1182,6 +1182,38 @@ int main()
                         "parent-compatible clone resolves to a reviewed parent catalog");
             expect_game(libretro::nvram::catalog_for_game(clone, parent) == parent, clone,
                         "the core selects the reviewed parent catalog");
+        }
+
+        expect(libretro::nvram::catalog_for_game("zerogunaj", "zerogun") == "zeroguna",
+               "Zero Gunner 2A Japan retains its 2A operator catalog under the MAME parent");
+
+        for (const auto& [game, donor] : {
+                 std::pair{"zerogun", "zerogun"}, {"zerogunj", "zerogun"},
+                 {"zeroguna", "zeroguna"}, {"zerogunaj", "zeroguna"}}) {
+            const auto catalog = libretro::nvram::catalog_for_game(game, "zerogun");
+            expect_game(catalog == donor, game, "MAME parent preserves the reviewed operator donor");
+            std::array<u8, libretro::kBackupRamSize> backup{};
+            std::array<u8, libretro::kEepromSize> eeprom{};
+            expect_game(libretro::initial_nvram::seed(catalog, backup, eeprom) ==
+                            libretro::initial_nvram::SeedResult::Loaded,
+                        game, "resolved automatic initial template decodes");
+            const auto applied = libretro::nvram::apply(
+                catalog, backup, eeprom, libretro::nvram::initial_values(catalog));
+            expect_game(applied == libretro::nvram::ApplyResult::Changed
+                            || applied == libretro::nvram::ApplyResult::Unchanged,
+                        game, "approved initial defaults apply to the resolved template");
+            expect_game(libretro::nvram::valid_layout(catalog, backup, eeprom),
+                        game, "initial settings preserve native EEPROM integrity");
+            libretro::SaveRam saved{};
+            libretro::export_save_ram(game, backup, eeprom, saved);
+            const auto expected_backup = backup;
+            const auto expected_eeprom = eeprom;
+            backup.fill(0);
+            eeprom.fill(0);
+            expect_game(libretro::import_save_ram(game, saved, backup, eeprom) ==
+                            libretro::SaveImportResult::Loaded
+                            && backup == expected_backup && eeprom == expected_eeprom,
+                        game, "save RAM round trip retains set identity and exact payload");
         }
 
         static constexpr std::string_view clone_specific_catalogs[] = {

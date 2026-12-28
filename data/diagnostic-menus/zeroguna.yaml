@@ -2,7 +2,7 @@ schema_version: 1
 
 game:
   set: zeroguna
-  parent: zeroguna
+  parent: zerogun
 
 verification:
   status: verified

@@ -205,6 +205,15 @@ int main()
     };
     rom::GameDatabase database;
     check(database.load(SM2_GAMES_XML_PATH), "Load catalog games.xml");
+    for (const char* name : {"zeroguna", "zerogunaj"}) {
+        const auto* game = database.find(name);
+        check(game && game->parent == "zerogun" && game->board == rom::Board::Model2A,
+              "Zero Gunner 2A sets retain their board under the MAME parent");
+        check(game && game->region("copro_tgp_tables") && game->region("other_data")
+                  && game->region("video_unk") && game->region("textures")
+                  && game->region("textures")->fill == 0xff,
+              "Zero Gunner 2A sets retain their board-specific ROM regions");
+    }
     check(database.find("von") && database.find("vonr")
               && database.find("von")->texture_wait == 37
               && database.find("vonr")->texture_wait == 37,

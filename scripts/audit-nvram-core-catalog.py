@@ -629,6 +629,10 @@ def main() -> int:
 
     for game, rows in catalog.items():
         parent = parents[game]
+        # Operator compatibility is specific to the 2A board, despite the
+        # MAME catalog grouping both 2A sets under the 2B parent.
+        if game == "zerogunaj":
+            parent = "zeroguna"
         option_game = game if options.get(game) else parent
         actual = options.get(option_game, [])
         if actual:

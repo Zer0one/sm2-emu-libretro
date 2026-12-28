@@ -18,8 +18,8 @@ YAML diagnostici né l'implementazione Libretro.
 | Elemento | Copertura |
 | --- | ---: |
 | Set totali in `games.xml` | 88 |
-| Parent catalogati | 36 / 37 |
-| Cloni catalogati | 49 / 51 |
+| Parent catalogati | 35 / 36 |
+| Cloni catalogati | 50 / 52 |
 | Righe parent trascritte | 279 |
 | Righe parent con ciclo o campagna dedicata | 274 |
 | Righe parent solo visibili nella schermata base | 5 |
@@ -81,10 +81,10 @@ Questa matrice è calcolata dalle trascrizioni del catalogo. Non richiede un nuo
 | `vonr` | `von` | — | — | — | acquisito |
 | `vonu` | `von` | — | — | — | acquisito |
 | `vstrikero` | `vstriker` | — | one-match-mode | — | acquisito |
-| `zerogunaj` | `zeroguna` | — | — | — | acquisito |
+| `zerogunaj` | `zerogun` | — | — | — | acquisito |
 | `zerogunj` | `zerogun` | — | — | — | acquisito |
 
-## Parent
+## Campagne indipendenti
 
 ### Air Walkers (`airwlkrs`)
 
@@ -670,6 +670,7 @@ Questa matrice è calcolata dalle trascrizioni del catalogo. Non richiede un nuo
 
 ### Zero Gunner (`zeroguna`)
 
+- **Parent:** `zerogun`
 - **Menu:** Configuring
 - **Schermata base:** [apri screenshot](</Users/andrea/Documents/RetroArch/sm2-nvram-analysis/zeroguna/generated/screenshots/zeroguna-base-base.png>)
 - **Screenshot della campagna:** 35
@@ -1590,7 +1591,8 @@ non esiste una campagna ciclica dedicata al clone.
 
 ### Zero Gunner (`zerogunaj`)
 
-- **Parent:** `zeroguna`
+- **Parent:** `zerogun`
+- **Operator-data reference:** `zeroguna` (Model 2A).
 - **Schermate acquisite:** [apri screenshot](</Users/andrea/dev/sm2-emu-libretro/build-libretro-gpu/validation/clone-service-menu-archive-20260915/zerogunaj/screenshots/zerogunaj-menu-structure-settings-main.png>)
 
 - **Differenze strutturali:** nessuna riga aggiunta o rimossa.

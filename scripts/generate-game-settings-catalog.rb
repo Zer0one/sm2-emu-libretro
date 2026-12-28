@@ -307,7 +307,7 @@ CLONES = {
   "vcopa" => {same: true}, "vf2a" => {same: true}, "vf2b" => {same: true}, "vf2o" => {same: true},
   "vonj" => {same: true}, "vonr" => {same: true, note: "Game Assignments diventa accessibile dopo il timeout della rete Relay; righe e default coincidono con il parent."}, "vonu" => {same: true},
   "vstrikero" => {rows: %w[advertise-sound country monitor difficulty time-set v-goal-system v-goal-time pk-system pk-member billboard], note: "ONE MATCH MODE is absent."},
-  "zerogunaj" => {same: true}, "zerogunj" => {same: true}
+  "zerogunaj" => {same: true, reference: "zeroguna"}, "zerogunj" => {same: true}
 }.freeze
 
 def games_from_xml
@@ -444,7 +444,7 @@ PENDING_CAMPAIGNS = {
 POWER_SLED_SCREEN_ROOT = ROOT / "build-libretro-gpu/validation/power-sled-service-menu-20261008"
 
 missing_parent_definitions = parents.keys - PARENTS.keys - PENDING_CAMPAIGNS.keys
-missing_clone_definitions = clones.keys - CLONES.keys - PENDING_CAMPAIGNS.keys
+missing_clone_definitions = clones.keys - CLONES.keys - PARENTS.keys - PENDING_CAMPAIGNS.keys
 abort "Missing parent definitions: #{missing_parent_definitions.join(', ')}" unless missing_parent_definitions.empty?
 abort "Missing clone definitions: #{missing_clone_definitions.join(', ')}" unless missing_clone_definitions.empty?
 
@@ -487,8 +487,8 @@ lines << ""
 lines << "| Elemento | Copertura |"
 lines << "| --- | ---: |"
 lines << "| Set totali in `games.xml` | #{games.length} |"
-lines << "| Parent catalogati | #{PARENTS.length} / #{parents.length} |"
-lines << "| Cloni catalogati | #{CLONES.length} / #{clones.length} |"
+lines << "| Parent catalogati | #{(parents.keys & PARENTS.keys).length} / #{parents.length} |"
+lines << "| Cloni catalogati | #{(clones.keys & (CLONES.keys + PARENTS.keys)).length} / #{clones.length} |"
 lines << "| Righe parent trascritte | #{PARENTS.values.sum { |_menu, rows| rows.length }} |"
 lines << "| Righe parent con ciclo o campagna dedicata | #{PARENTS.values.sum { |_menu, rows| rows.count { |item| item.kind == 'editable' } }} |"
 lines << "| Righe parent solo visibili nella schermata base | #{PARENTS.values.sum { |_menu, rows| rows.count { |item| item.kind != 'editable' } }} |"
@@ -511,12 +511,13 @@ lines << "| Clone | Parent | Righe aggiunte | Righe rimosse | Default/valori vis
 lines << "| --- | --- | --- | --- | --- | --- |"
 CLONES.each do |name, rule|
   parent = games.fetch(name)[:parent]
+  reference = rule.fetch(:reference, parent)
   if rule[:incomplete]
     lines << "| `#{name}` | `#{parent}` | — | — | — | incompleto |"
     next
   end
-  parent_rows = PARENTS.fetch(parent).last
-  rows = clone_rows(parent, rule)
+  parent_rows = PARENTS.fetch(reference).last
+  rows = clone_rows(reference, rule)
   parent_by_slug = parent_rows.reject { |item| item.slug.nil? }.to_h { |item| [item.slug, item] }
   parent_ids = parent_rows.map { |item| item.slug || "@#{item.label}" }
   clone_ids = rows.map { |item| item.slug || "@#{item.label}" }
@@ -532,13 +533,14 @@ CLONES.each do |name, rule|
 end
 lines << ""
 
-lines << "## Parent"
+lines << "## Campagne indipendenti"
 lines << ""
 PARENTS.each do |name, (menu, rows)|
   game = games.fetch(name)
   screenshot = base_screenshot(name)
   lines << "### #{game[:title] || name} (`#{name}`)"
   lines << ""
+  lines << "- **Parent:** `#{game[:parent]}`" if game[:parent]
   if name == "rascot2"
     special = GAP_SCREEN_ROOT / name / "screenshots"
     service = special / "rascot2-service-short-service-short.png"
@@ -584,10 +586,12 @@ lines << ""
 CLONES.each do |name, rule|
   game = games.fetch(name)
   parent = game[:parent]
+  reference = rule.fetch(:reference, parent)
   screenshots = clone_screenshots(name)
   lines << "### #{game[:title] || name} (`#{name}`)"
   lines << ""
   lines << "- **Parent:** `#{parent}`"
+  lines << "- **Operator-data reference:** `#{reference}` (Model 2A)." if reference != parent
   unless screenshots.empty?
     links = screenshots.each_with_index.map { |path, index| "[#{screenshots.length == 1 ? 'apri screenshot' : "schermata #{index + 1}"}](<#{path}>)" }
     lines << "- **Schermate acquisite:** #{links.join(', ')}"
@@ -598,8 +602,8 @@ CLONES.each do |name, rule|
     lines << ""
     next
   end
-  rows = clone_rows(parent, rule)
-  parent_rows = PARENTS.fetch(parent).last
+  rows = clone_rows(reference, rule)
+  parent_rows = PARENTS.fetch(reference).last
   parent_slugs = parent_rows.map(&:slug).compact
   clone_slugs = rows.map(&:slug).compact
   added = clone_slugs - parent_slugs
@@ -635,9 +639,9 @@ CLONES.each do |name, rule|
       value_text, source = "—", item.kind
     else
       parent_row = parent_rows.find { |candidate| candidate.slug == item.slug }
-      parent_values = parent_row ? values_for(parent, parent_row) : []
+      parent_values = parent_row ? values_for(reference, parent_row) : []
       value_text = parent_values.empty? ? "non acquisiti" : parent_values.join(", ")
-      source = parent_values.empty? ? "nessun ciclo" : "campagna parent `#{parent}`"
+      source = parent_values.empty? ? "nessun ciclo" : "campagna #{reference == parent ? 'parent' : 'di riferimento'} `#{reference}`"
     end
     lines << "| #{index + 1} | #{markdown(item.label)} | #{markdown(item.default)} | #{markdown(value_text)} | #{source} |"
   end
@@ -685,4 +689,4 @@ else
 end
 
 OUTPUT.write(lines.join("\n") + "\n")
-puts "Wrote #{OUTPUT} (#{PARENTS.length} parents, #{CLONES.length} clones, #{games.length} total sets)"
+puts "Wrote #{OUTPUT} (#{PARENTS.length} independent campaigns, #{CLONES.length} clone transcriptions, #{games.length} total sets)"

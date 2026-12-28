@@ -648,7 +648,7 @@ std::optional<LoadResult> RomLoader::load(const GameDatabase& database,
     if (primary_exists && !archives.open(archive_path)) {
         return std::nullopt;
     }
-    // A reconstructed set can use a sibling donor without changing its
+    // A set can use a sibling donor without changing its
     // identity or making any declared chip optional. Existing local chips
     // retain precedence. The ordinary parent search below supplies other gaps.
     if (declared_fallback && !score_game(archives, *requested, verify_crc).complete()) {

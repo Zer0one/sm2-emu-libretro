@@ -470,8 +470,9 @@ void initialize_frontend_save(Content& c)
             std::string_view seed_game;
             if (libretro::initial_nvram::has_template(c.game.name))
                 seed_game = c.game.name;
+            // The reviewed operator-data donor may differ from the catalog parent.
             else if (libretro::initial_nvram::can_use_parent_template(c.game.name))
-                seed_game = c.game.parent;
+                seed_game = c.nvram_game;
             if (!seed_game.empty()) {
                 const auto seeded_result = libretro::initial_nvram::seed(
                     seed_game, c.machine->backup_ram(), c.machine->settings_eeprom());

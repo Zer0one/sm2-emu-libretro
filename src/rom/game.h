@@ -281,7 +281,7 @@ struct RegionSpec {
 struct GameSpec {
     std::string name;    ///< Set identifier, e.g. "vf2".
     std::string parent;  ///< Set this is a clone of, empty if a parent.
-    std::string rom_fallback; ///< Sibling archive supplying reconstructed content; selected set identity is retained.
+    std::string rom_fallback; ///< Sibling donor archive; selected set identity is retained.
 
     std::string title;
     std::string version;

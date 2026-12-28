@@ -419,6 +419,9 @@ std::span<const Option> options_for_game(std::string_view game)
 
 std::string_view catalog_for_game(std::string_view game, std::string_view parent)
 {
+    // The Model 2A Japan set shares operator data with 2A Export, while
+    // MAME's catalog groups both under the Model 2B parent.
+    if (game == "zerogunaj") return "zeroguna";
     if (!options_for_game(game).empty()) return game;
     return options_for_game(parent).empty() ? std::string_view{} : parent;
 }
