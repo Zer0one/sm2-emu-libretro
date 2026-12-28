@@ -44,6 +44,10 @@ menus:
       - {key: match_count_vs, label: MATCH COUNT(VS), position: 2, value_count: 4, values: [2, 3, 4, 5], nvram: {storage: backup_ram, offset: 0x3341, encoding: direct}}
       - {key: enemy_rank, label: ENEMY RANK, position: 3, value_count: 4, values: [NORMAL, HARD, HARDEST, EASY], nvram: {storage: backup_ram, offset: 0x3342, values: [1, 2, 3, 0]}}
       - {key: time, label: TIME, position: 4, value_count: 10, values: [30, 40, 50, 60, 70, 80, 90, 99, 10, 20], nvram: {storage: backup_ram, offset: 0x3351, values: [2, 3, 4, 5, 6, 7, 8, 9, 0, 1]}}
+      # derived_values retain the acquired snapshots, including VS Normal=160.
+      # Native selector-change callbacks write the full shared 16-bit word.
+      # VS Normal writes 200; an unchanged selector preserves the previous word.
+      # See Docs/SONIC_ENERGY_NVRAM_FIX_2026-11-15.md for callback evidence.
       - {key: energy_1p, label: ENERGY(1P), position: 5, value_count: 4, values: [NORMAL, HARD, HARDEST, EASY], nvram: {storage: backup_ram, selector_offset: 0x3343, selector_values: [1, 2, 3, 0], derived_offset: 0x3354, derived_values: [160, 144, 128, 176]}}
       - {key: energy_vs, label: ENERGY(VS), position: 6, value_count: 4, values: [NORMAL, HARD, HARDEST, EASY], nvram: {storage: backup_ram, selector_offset: 0x3344, selector_values: [1, 2, 3, 0], derived_offset: 0x3354, derived_values: [160, 180, 160, 220]}}
       - {key: barrier, label: BARRIER, position: 7, value_count: 10, values: [5, 6, 7, 8, 9, 10, 1, 2, 3, 4], nvram: {storage: backup_ram, offset: 0x3358, encoding: direct}}

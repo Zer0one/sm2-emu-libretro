@@ -102,8 +102,83 @@ libretro::SaveRam valid_vf2_save(std::array<u8, libretro::kBackupRamSize>& backu
 }
 }
 
+void check_sonic_energy_transitions()
+{
+    using namespace sm2;
+    using namespace sm2::libretro;
+    constexpr const char* keys[] = {"easy", "normal", "hard", "hardest"};
+    // Executed original Service Menu callback results, in selector order.
+    constexpr u16 native_energy[2][4] = {{176, 160, 144, 128}, {220, 200, 180, 160}};
+    size_t cases = 0;
+    for (const char* game : {"schamp", "sfight"}) {
+        std::array<u8, kBackupRamSize> backup{};
+        std::array<u8, kEepromSize> eeprom{};
+        const auto seeded = initial_nvram::seed(game, backup, eeprom);
+        expect_game(seeded == initial_nvram::SeedResult::Loaded, game,
+                    "Sonic ENERGY regression template decodes");
+        if (seeded != initial_nvram::SeedResult::Loaded) continue;
+        const auto seed_backup = backup;
+        const auto seed_eeprom = eeprom;
+        const auto options = nvram::options_for_game(game);
+        size_t fields[2] = {options.size(), options.size()};
+        for (size_t i = 0; i < options.size(); ++i) {
+            if (options[i].suffix == std::string_view("energy_1p")) fields[0] = i;
+            if (options[i].suffix == std::string_view("energy_vs")) fields[1] = i;
+        }
+        expect_game(fields[0] < fields[1] && fields[1] < options.size(), game,
+                    "Sonic ENERGY fields follow the native 1P then VS menu order");
+        if (fields[0] >= fields[1] || fields[1] >= options.size()) continue;
+        for (unsigned old_1p = 0; old_1p < 4; ++old_1p)
+        for (unsigned old_vs = 0; old_vs < 4; ++old_vs)
+        for (unsigned new_1p = 0; new_1p < 4; ++new_1p)
+        for (unsigned new_vs = 0; new_vs < 4; ++new_vs)
+        for (unsigned enabled = 1; enabled <= 3; ++enabled) {
+            backup = seed_backup;
+            eeprom = seed_eeprom;
+            backup[0x3343] = static_cast<u8>(0xa0 | old_1p);
+            backup[0x3344] = static_cast<u8>(0xb0 | old_vs);
+            backup[0x3354] = 0x7b;
+            backup[0x3355] = 0x12;
+            const u16 crc = crc16_ccitt(std::span(backup).subspan(0x3340, 32));
+            backup[0x3302] = static_cast<u8>(crc);
+            backup[0x3303] = static_cast<u8>(crc >> 8);
+            auto expected_backup = backup;
+            std::vector<std::string> selected(options.size());
+            if (enabled & 1) selected[fields[0]] = keys[new_1p];
+            if (enabled & 2) selected[fields[1]] = keys[new_vs];
+            const bool changed_1p = (enabled & 1) && old_1p != new_1p;
+            const bool changed_vs = (enabled & 2) && old_vs != new_vs;
+            u16 expected_energy = 0x127b;
+            if (enabled & 1) expected_backup[0x3343] = static_cast<u8>(0xa0 | new_1p);
+            if (enabled & 2) expected_backup[0x3344] = static_cast<u8>(0xb0 | new_vs);
+            if (changed_1p) expected_energy = native_energy[0][new_1p];
+            if (changed_vs) expected_energy = native_energy[1][new_vs];
+            expected_backup[0x3354] = static_cast<u8>(expected_energy);
+            expected_backup[0x3355] = static_cast<u8>(expected_energy >> 8);
+            const auto result = nvram::apply(game, backup, eeprom, selected);
+            expect_game(result == (changed_1p || changed_vs
+                            ? nvram::ApplyResult::Changed : nvram::ApplyResult::Unchanged),
+                        game, "ENERGY writes occur only when an enabled selector changes");
+            expect_game(nvram::valid_layout(game, backup, eeprom), game,
+                        "ENERGY callback preserves native backup integrity");
+            expected_backup[0x3302] = backup[0x3302];
+            expected_backup[0x3303] = backup[0x3303];
+            expect_game(backup == expected_backup && eeprom == seed_eeprom, game,
+                        "ENERGY writes the complete shared word and preserves all other bytes");
+            const auto applied_backup = backup;
+            expect_game(nvram::apply(game, backup, eeprom, selected) == nvram::ApplyResult::Unchanged
+                            && backup == applied_backup && eeprom == seed_eeprom,
+                        game, "ENERGY overrides are idempotent after a selector change");
+            ++cases;
+        }
+    }
+    expect(cases == 1536, "Sonic ENERGY covers all selector transitions and partial overrides");
+    std::printf("Sonic ENERGY transitions checked: %zu cases\n", cases);
+}
+
 int main()
 {
+    check_sonic_energy_transitions();
     expect(libretro::retroarch_option_label("LINK ID") == "Link ID",
            "RetroArch option labels use title case and preserve ID");
     expect(libretro::retroarch_option_label("VJCOM DIFFICULTY") == "VJCOM Difficulty",

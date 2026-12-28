@@ -27,6 +27,9 @@ for g in ("dynabb","dynabb97"):
 S=EXPECTED["schamp"]
 for p in ("1p","vs"):
  for n in range(2,6): put(S,f"match-count-{p}-{n}","nv",(0x3340+(p=="vs"),n))
+# These are historical acquisition snapshots. VS Normal retained 160 there;
+# the executed native selector-change callback writes 200. See
+# Docs/SONIC_ENERGY_NVRAM_FIX_2026-11-15.md before reusing them as write rules.
 for pref,off,derived in (("enemy-rank",0x3342,None),("energy-1p",0x3343,(0x3354,[160,144,128,176])),("energy-vs",0x3344,(0x3354,[160,180,160,220]))):
  for i,(n,v) in enumerate((("normal",1),("hard",2),("hardest",3),("easy",0))):
   items=[(off,v)]
