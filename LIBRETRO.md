@@ -482,8 +482,7 @@ Changes are retained even when frontend visibility reads consume the option
 update flag. Resume applies effective changes in one machine reset, retaining
 the frontend lobby and callbacks. Hidden manual role selectors track applied
 values for handover when ANRS is disabled. See
-[the current network contract and evidence](Docs/NETWORK_TWO_OPTION_2026-10-17.md)
-and [launcher instructions](Docs/LINKED_CABINET_LAUNCHER.md).
+[the current network contract and evidence](Docs/NETWORK_TWO_OPTION_2026-10-17.md).
 
 The following dated records describe earlier network qualification, not the
 current option values or defaults.
@@ -1222,18 +1221,11 @@ cattura finale del frontend: il test consegnato include tutti gli stati input.
 
 ## Power Sled Linked Communication — 2026-10-08
 
-For a current three-instance launch:
-
-```sh
-python3 scripts/launch-linked-cabinets.py \
-  --game powsledm:1,powsled:2,powsledr:r
-```
-
-All instances use Linked Cabinets = 3. Master and Slave use Silver and Red;
+Start three instances, `powsledm`, `powsled` and `powsledr`, joined through
+RetroArch Netplay. All instances use Linked Cabinets = 3. Master and Slave use Silver and Red;
 Relay retains its fixed role. ANRS works independently of NVRAM Settings.
-The launcher supports `name[:ANRS[:GAMEPAD]]`, reuses independent saves and
-options, and reapplies resolved role/color IDs. See
-[the launcher guide](Docs/LINKED_CABINET_LAUNCHER.md) for current behavior.
+The former interactive launcher was removed on 2026-12-28; it remains in the
+Git history. Older dated documents still show its commands.
 
 The existing isolated runner accepts:
 

@@ -747,10 +747,9 @@ I/O callbacks for 5/7; no Libretro callback is added to machine code.
 P2 is a rider in the same cabinet, not the Slave network instance. Save State
 version 8 and frontend buffer size remain unchanged.
 
-The generic launcher reuses `test-retroarch-netpacket.py`; see
-`Docs/LINKED_CABINET_LAUNCHER.md`. The declared ROM list determines programs;
+`scripts/test-retroarch-netpacket.py` runs isolated linked instances for
+validation. The declared ROM list determines programs;
 there is no default topology. Main/Slave/Relay uses that transport order.
-Power Sled ignores the optional Relay CLI flag.
 
 ## Two-Option Network Adapter — 2026-10-17
 

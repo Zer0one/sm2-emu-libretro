@@ -117,13 +117,9 @@ See [control profiles](CONTROL_PROFILES.md) and the
   transport and native cabinet identity are configured independently. Disabled
   linked play retains local communication-board loopback where upstream uses
   it. Linked sessions remain experimental; support is qualified per game.
-- **Generic multi-instance launcher:** per-instance saved options and SRAM,
-  one-based gamepad assignments or explicit no-gamepad selection, and windows
-  fitted to the desktop. Rider windows occupy a row, with a trailing Relay
-  below. The launcher has no fixed game or default cabinet topology.
 
-See the [settings catalog](GAME_SETTINGS_CATALOG.md) and
-[launcher guide](Docs/LINKED_CABINET_LAUNCHER.md).
+See the [settings catalog](GAME_SETTINGS_CATALOG.md) and the
+[network contract](Docs/NETWORK_TWO_OPTION_2026-10-17.md).
 
 ### Power Sled — Experimental Reconstruction
 
@@ -254,9 +250,8 @@ the current coverage. See the [reconciliation ledger](Docs/UPSTREAM_RECONCILIATI
 - **Distribution:** GPL-3.0-or-later with upstream NOTICE terms, retained MAME BSD
   credits, complete dependency notices and matching source archives with submodules.
 
-Read the [release notes](Docs/RELEASE_NOTES_0.9.51.2.md),
-[roadmap](PORTING_PLAN.md) and
-[linked-cabinet launcher guide](Docs/LINKED_CABINET_LAUNCHER.md) for scope and limits.
+Read the [release notes](Docs/RELEASE_NOTES_0.9.51.2.md) and
+[roadmap](PORTING_PLAN.md) for scope and limits.
 Widescreen and reconstructed Power Sled features remain experimental. Source,
 ABI and bounded frontend checks do not establish every game/device combination.
 
