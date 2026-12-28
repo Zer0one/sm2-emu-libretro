@@ -255,55 +255,5 @@ class GameSelectionChecks(unittest.TestCase):
                 launcher.runner.resolve_content(roms / "daytona.zip", assets, staging)
 
 
-class OpenScreamerChecks(unittest.TestCase):
-    def test_names_select_the_profile_and_drop_what_is_sm2_only(self):
-        select = launcher.openscreamer_selection
-        self.assertIsNone(select("daytona,daytona:1:2", 2))
-        self.assertEqual(select("screamerrally", 6), ("screamerrally", False))
-        self.assertEqual(select("screamer:1:2,screamer::,screamer:r:", None),
-                         ("screamer::2,screamer::,screamer::", True))
-        selection, _ = select("screamer2:1:3,screamer2::", None)
-        self.assertEqual([pad for _, _, pad in launcher.game_plan(selection, None, False)[0]], [3, None])
-
-    def test_limits_and_mixed_games_are_refused(self):
-        for game, most in (("screamer", 8), ("screamer2", 4), ("screamerrally", 6)):
-            self.assertIsNotNone(launcher.openscreamer_selection(game, most))
-            with self.assertRaisesRegex(ValueError, f"at most {most}"):
-                launcher.openscreamer_selection(game, most + 1)
-        for selection in ("screamer,screamer2", "screamer,daytona"):
-            with self.assertRaisesRegex(ValueError, "same OpenScreamer game"):
-                launcher.openscreamer_selection(selection, None)
-
-    def test_content_is_found_by_the_names_the_core_knows(self):
-        find = launcher.runner.openscreamer_content
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory).resolve()
-            with self.assertRaises(FileNotFoundError):
-                find(root, "screamer")
-            (root / "Screamer 2 (Italy).cue").touch()
-            with self.assertRaises(FileNotFoundError):
-                find(root, "screamer")          # another game's disc is not this one's
-            self.assertEqual(find(root, "screamer2").name, "Screamer 2 (Italy).cue")
-            (root / "Screamer 2 (Europe).cue").touch()
-            with self.assertRaisesRegex(RuntimeError, "more than one"):
-                find(root, "screamer2")
-            (root / "Screamer 2.zip").touch()
-            self.assertEqual(find(root, "screamer2").name, "Screamer 2.zip")
-            (root / "Screamer 2.openscreamer").touch()
-            self.assertEqual(find(root, "screamer2").name, "Screamer 2.openscreamer")
-            (root / "screamerrally").mkdir()
-            (root / "screamerrally/Screamer Rally.openscreamer").touch()
-            self.assertEqual(find(root, "screamerrally").parent.name, "screamerrally")
-
-    def test_no_sm2_option_or_file_is_written(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root, base = Path(directory) / "host", Path(directory) / "base.cfg"
-            base.touch()
-            launcher.runner.write_config(root, None, base, 55435, 55436, 2, 0, 0)
-            launcher.runner.write_options(root, "screamerrally", 2, 0, False, True)
-            self.assertEqual((root / "config/core-options.cfg").read_text(), "")
-            self.assertFalse((root / "system/sm2-emu").exists())
-
-
 if __name__ == "__main__":
     unittest.main()

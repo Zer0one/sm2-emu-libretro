@@ -107,34 +107,6 @@ OPTIONAL_RELAY_SETS = {
 }
 
 
-# The OpenScreamer core's games: title in the content's name, most linked players.
-OPENSCREAMER_GAMES = {
-    "screamer": ("Screamer", 8),
-    "screamer2": ("Screamer 2", 4),
-    "screamerrally": ("Screamer Rally", 6),
-}
-
-
-def openscreamer_content(folder: Path, game: str) -> Path:
-    """The content of one game, by the names the core knows, in the order it is best loaded."""
-    folder = folder.expanduser()
-    title = OPENSCREAMER_GAMES[game][0]
-    for place in (folder, folder / title, folder / game):
-        for extension in (".openscreamer", ".zip", ".cue", ".chd"):
-            found = [path for path in (place / f"{title}{extension}", place / f"{game}{extension}")
-                     if path.is_file()][:1] or sorted(place.glob(f"{title} (*{extension}"))
-            if len(found) > 1:
-                raise RuntimeError("more than one version found, keep one in --rom-dir: "
-                                   + ", ".join(path.name for path in found))
-            if found:
-                return found[0].resolve()
-    raise FileNotFoundError(f"no {title}.openscreamer, .zip, .cue or .chd in {folder}")
-
-
-def core_option_prefix(set_name: str) -> str:
-    return "openscreamer_" if set_name in OPENSCREAMER_GAMES else "sm2_"
-
-
 def game_spec(set_name: str) -> GameSpec:
     if set_name == "vonr":
         return VIRTUAL_ON_RELAY_SPEC
@@ -177,8 +149,8 @@ def parse_args() -> argparse.Namespace:
         help="RetroArch configuration copied before isolated overrides",
     )
     parser.add_argument(
-        "--system-assets", type=Path,
-        help="Directory containing games.xml and the remaining SM2 system files (required for SM2)",
+        "--system-assets", type=Path, required=True,
+        help="Directory containing games.xml and the remaining SM2 system files",
     )
     parser.add_argument(
         "--set-name", default="daytona",
@@ -475,15 +447,15 @@ def write_controller_config(config: Path, index: int | None, name: str | None) -
             file.write(f'input_libretro_device_p{player} = "0"\n')
 
 
-def write_config(root: Path, assets: Path | None, base_config: Path, port: int,
+def write_config(root: Path, assets: Path, base_config: Path, port: int,
                  command_port: int, cabinets: int, window_x: int,
                  window_y: int, remote_port: int | None = None) -> list[str]:
     for directory in (
-        "system/sm2-emu" if assets else "system", "saves", "states", "logs", "config", "remaps",
+        "system/sm2-emu", "saves", "states", "logs", "config", "remaps",
         "screenshots",
     ):
         (root / directory).mkdir(parents=True, exist_ok=True)
-    for asset in assets.iterdir() if assets else ():
+    for asset in assets.iterdir():
         if asset.is_file():
             shutil.copy2(asset, root / "system" / "sm2-emu" / asset.name)
 
@@ -546,9 +518,6 @@ def write_config(root: Path, assets: Path | None, base_config: Path, port: int,
         "network_cmd_enable": "true",
         "network_cmd_port": str(command_port),
     }
-    if assets is None:                  # OpenScreamer: nothing is written in the user's own folders
-        values.update(bundle_assets_extract_enable="false", content_runtime_log="false",
-                      content_runtime_log_aggregate="false")
     if cabinets == 1:
         values["netplay_enable"] = "false"
     if remote_port is not None:
@@ -573,9 +542,6 @@ def write_options(
     include_relay: bool,
     automatic_network: bool,
 ) -> None:
-    if set_name in OPENSCREAMER_GAMES:
-        (root / "config" / "core-options.cfg").write_text("", encoding="utf-8")
-        return
     spec = game_spec(set_name)
     options = {
         f"sm2_linked_cabinets_{set_name}": str(cabinets),
@@ -709,7 +675,7 @@ def close_instance(process: subprocess.Popen[bytes], command_port: int) -> bool:
             return terminate_instance(process)
 
 
-def recover_unsaved_core_options(root: Path, log: Path, prefix: str = "sm2_") -> dict[str, str]:
+def recover_unsaved_core_options(root: Path, log: Path) -> dict[str, str]:
     """Retain queried values lost by a clean native-window quit, per instance.
 
     A frontend save after the observation is authoritative. Never invent a
@@ -724,7 +690,7 @@ def recover_unsaved_core_options(root: Path, log: Path, prefix: str = "sm2_") ->
     current_text = path.read_text()
     current = dict(re.findall(r'^([^\s=]+) = "([^"\n]*)"$', current_text, re.M))
     observed = {}
-    for match in re.finditer(rf'\[Environ\] GET_VARIABLE: ({prefix}[A-Za-z0-9_]+) = "([^"\n]*)"', text):
+    for match in re.finditer(r'\[Environ\] GET_VARIABLE: (sm2_[A-Za-z0-9_]+) = "([^"\n]*)"', text):
         if match.start() > saved_at and match[1] in current:
             observed[match[1]] = match[2]
     changed = {key: value for key, value in observed.items() if current[key] != value}
@@ -767,20 +733,9 @@ def resolve_content(path: Path, assets: Path, staging: Path | None = None) -> Pa
 
 def validate_paths(
     args: argparse.Namespace, instance_indices: list[int],
-) -> tuple[Path, Path, Path, Path, Path | None, Path | None, Path | None]:
+) -> tuple[Path, Path, Path, Path, Path, Path | None, Path | None]:
     retroarch = args.retroarch.expanduser().resolve(strict=True)
     core = args.core.expanduser().resolve(strict=True)
-    if args.set_name in OPENSCREAMER_GAMES:
-        title, most = OPENSCREAMER_GAMES[args.set_name]
-        if args.cabinets > most:
-            raise RuntimeError(f"{title} links at most {most} players")
-        if args.instance_games and args.instance_games.split(",") != [args.set_name] * args.cabinets:
-            raise RuntimeError(f"every instance must run {args.set_name}")
-        return (retroarch, core, args.rom.expanduser().resolve(strict=True),
-                args.base_config.expanduser().resolve(strict=True), None, None,
-                args.input_replay.expanduser().resolve(strict=True) if args.input_replay else None)
-    if args.system_assets is None:
-        raise RuntimeError("--system-assets is required for SM2 games")
     assets = args.system_assets.expanduser().resolve(strict=True)
     rom = resolve_content(args.rom, assets)
     base_config = args.base_config.expanduser().resolve(strict=True)
@@ -921,9 +876,7 @@ def main() -> int:
     else:
         output = Path(tempfile.mkdtemp(prefix=f"sm2-netpacket-{args.set_name}-"))
 
-    openscreamer = args.set_name in OPENSCREAMER_GAMES
-    if not openscreamer:
-        rom = resolve_content(rom, assets, output / "content")
+    rom = resolve_content(rom, assets, output / "content")
 
     roles = ["host" if index == 0 else f"client{index}" for index in instance_indices]
     if args.instance_roles:
@@ -949,7 +902,7 @@ def main() -> int:
             print(f"{label} -> {role}", flush=True)
     instance_sets = [args.set_name for _ in roles]
     instance_roms = [rom for _ in roles]
-    if args.instance_games and not openscreamer:
+    if args.instance_games:
         games = args.instance_games.split(",")
         instance_sets = [games[index] for index in instance_indices]
         instance_roms = [resolve_content(rom.parent / f"{game}.zip", assets, output / "content")
@@ -1008,9 +961,7 @@ def main() -> int:
         if args.baseline_run:
             baseline = baseline_directory(args.baseline_run.expanduser().resolve(strict=True),
                                           role, instance_sets[local_index], index)
-            if openscreamer:            # its records, settings and replays are a folder, not one SRM
-                shutil.copytree(baseline / "saves", root / "saves", dirs_exist_ok=True)
-            sources = [] if openscreamer else find_saves(baseline, instance_sets[local_index])
+            sources = find_saves(baseline, instance_sets[local_index])
             if len(sources) != 1 and not (args.instance_games and not sources):
                 raise RuntimeError(f"missing unique target-core baseline for {instance_sets[local_index]}")
             if sources:
@@ -1034,10 +985,9 @@ def main() -> int:
             overrides = json.loads(args.core_options_override.read_text())
             selected_options = overrides.get(role, overrides.get(instance_sets[local_index], {}))
             if not isinstance(selected_options, dict) or any(
-                    not isinstance(key, str)
-                    or not key.startswith(core_option_prefix(args.set_name))
+                    not isinstance(key, str) or not key.startswith("sm2_")
                     or not isinstance(value, str) for key, value in selected_options.items()):
-                raise RuntimeError("Core Option overrides must map the core's own keys to string values")
+                raise RuntimeError("Core Option overrides must map sm2_ keys to string values")
             option_path = root / "config" / "core-options.cfg"
             current = dict(re.findall(r'^([^\s=]+) = "([^"\n]*)"$', option_path.read_text(), re.M))
             current.update(selected_options)
@@ -1279,8 +1229,7 @@ def main() -> int:
 
         if args.interactive:
             manifest["recovered_core_options"] = {
-                item.role: recover_unsaved_core_options(output / item.role, Path(item.log),
-                                                       core_option_prefix(args.set_name))
+                item.role: recover_unsaved_core_options(output / item.role, Path(item.log))
                 for item in results if item.exit_code == 0 and not item.forced_kill
             }
             (output / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
@@ -1291,12 +1240,6 @@ def main() -> int:
                 log_contains(Path(item.log), "Linked-cabinet roster ready: participant ")
                 and log_contains(Path(item.log), roster_marker)
             )
-        if openscreamer:                # no linked-cabinet roster: each frontend's own session
-            for item in results:
-                item.roster_ready = all(log_contains(Path(item.log), text) for text in (
-                    ["network session started, as its host",
-                     *(f"player {index} connected" for index in range(1, args.cabinets))]
-                    if item.role == "host" else ["network session started, as a guest"]))
         if power_ring:
             for local_index, item in enumerate(results):
                 index = instance_indices[local_index]

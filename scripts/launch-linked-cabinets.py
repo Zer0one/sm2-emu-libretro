@@ -8,10 +8,6 @@ one-based pad ID. Missing fields allocate IDs; an explicitly empty pad field
 assigns no gamepad. Power Sled ignores
 --relay; its Main/Slave/Relay triplet gets the dedicated layout. Saves and configuration belong
 to the selected session directory; global RetroArch files are not modified.
-
-screamer, screamer2 and screamerrally run the OpenScreamer core instead, by the
-same syntax: up to 8, 4 and 6 players of one game. What is SM2's alone (ANRS,
---relay, --system-assets) is ignored with a message.
 """
 from __future__ import annotations
 
@@ -86,39 +82,17 @@ def game_plan(selection: str, cabinets: int | None, relay: bool):
     return entries, order, power, include_relay
 
 
-SM2_CORE = Path.home() / "Library/Application Support/RetroArch/cores/sm2_libretro.dylib"
-SM2_ROMS = Path("/Volumes/MacBook External Drive/Retro/_Media/Sega - _Arcade (Model 2)/roms")
-SM2_ASSETS = ROOT / "build-libretro-gpu/libretro/system/sm2-emu"
-OPENSCREAMER_CORE = SM2_CORE.with_name("openscreamer_libretro.dylib")
-OPENSCREAMER_CONTENTS = Path("/Volumes/MacBook External Drive/Retro/_Media/_Multi (RetroArch)/contents/OpenScreamer")
-
-
-def openscreamer_selection(selection: str, cabinets: int | None):
-    """(selection without its ANRS fields, whether there were any); None: an SM2 selection."""
-    entries = [token.strip().split(":") for token in selection.split(",")]
-    games = {entry[0] for entry in entries}
-    if not games & set(runner.OPENSCREAMER_GAMES):
-        return None
-    if len(games) != 1:
-        raise ValueError("every instance must run the same OpenScreamer game")
-    title, most = runner.OPENSCREAMER_GAMES[entries[0][0]]
-    if max(len(entries), cabinets or 1) > most:
-        raise ValueError(f"{title} links at most {most} players")
-    roles = any(len(entry) >= 2 and entry[1] for entry in entries)
-    return ",".join(":".join([entry[0], "", *entry[2:]] if len(entry) >= 2 else entry) for entry in entries), roles
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--game", required=True,
                         help="name[:ANRS[:GAMEPAD]],...; pad IDs start at 1; empty pad field disables assignment")
     parser.add_argument("--cabinets", type=int, choices=range(1, 10), help="Repeat a single ROM N times (default 1); with a list, N must match its length")
     parser.add_argument("--relay", action="store_true", help="Use a generic Relay where supported; ignored for Power Sled")
-    parser.add_argument("--rom-dir", type=Path)
+    parser.add_argument("--rom-dir", type=Path, default=Path("/Volumes/MacBook External Drive/Retro/_Media/Sega - _Arcade (Model 2)/roms"))
     parser.add_argument("--retroarch", type=Path, default=Path.home() / "Retro/Apps/RetroArch/Nightly/RetroArch (ARM).app/Contents/MacOS/RetroArch")
-    parser.add_argument("--core", type=Path)
+    parser.add_argument("--core", type=Path, default=Path.home() / "Library/Application Support/RetroArch/cores/sm2_libretro.dylib")
     parser.add_argument("--base-config", type=Path, default=Path.home() / "Library/Application Support/RetroArch/config/retroarch.cfg")
-    parser.add_argument("--system-assets", type=Path)
+    parser.add_argument("--system-assets", type=Path, default=ROOT / "build-libretro-gpu/libretro/system/sm2-emu")
     parser.add_argument("--session", type=Path, help="New session directory, or an existing launcher session to resume")
     parser.add_argument("--desktop-size", help="Override usable desktop area as WIDTHxHEIGHT; otherwise detect macOS monitor")
     parser.add_argument("--port", type=int, default=55435)
@@ -127,20 +101,9 @@ def main():
     parser.add_argument("--capture-screenshots", action="store_true")
     args = parser.parse_args()
     try:
-        openscreamer = openscreamer_selection(args.game, args.cabinets)
-        if openscreamer:
-            args.game, roles_given = openscreamer
-            for given, what in ((roles_given, "ANRS (the :1, :2, :r field)"), (args.relay, "--relay"),
-                                (args.system_assets, "--system-assets")):
-                if given:
-                    print(f"Ignored for OpenScreamer: {what}", flush=True)
-            args.relay = False
         entries, order, power, include_relay = game_plan(args.game, args.cabinets, args.relay)
     except ValueError as error:
         parser.error(str(error))
-    args.core = args.core or (OPENSCREAMER_CORE if openscreamer else SM2_CORE)
-    args.rom_dir = args.rom_dir or (OPENSCREAMER_CONTENTS if openscreamer else SM2_ROMS)
-    args.system_assets = args.system_assets or SM2_ASSETS
     displayed = [game for game, _, _ in entries]
     count = len(entries)
     native_games = [entries[index][0] for index in order]
@@ -149,11 +112,6 @@ def main():
              "_relay" if (power or include_relay or native_games[-1] == "powsledr") and index == count - 1 else
              f"client{index}" for index in range(count)]
     host = native_games[0]
-    try:
-        content = (runner.openscreamer_content(args.rom_dir, host) if openscreamer
-                   else args.rom_dir / f"{host}.zip")
-    except (OSError, RuntimeError) as error:
-        parser.error(str(error))
     controllers = [pad for _, _, pad in entries]
     if args.seconds is not None and args.seconds <= 0:
         parser.error("--seconds must be positive")
@@ -178,9 +136,8 @@ def main():
     native_pads = [controllers[index] for index in order]
     cmd = [sys.executable, str(ROOT / "scripts/test-retroarch-netpacket.py"),
            "--retroarch", str(args.retroarch), "--core", str(args.core),
-           "--base-config", str(args.base_config),
-           *([] if openscreamer else ["--system-assets", str(args.system_assets)]),
-           "--rom", str(content), "--set-name", host,
+           "--base-config", str(args.base_config), "--system-assets", str(args.system_assets),
+           "--rom", str(args.rom_dir / f"{host}.zip"), "--set-name", host,
            "--instance-games", ",".join(native_games),
            "--instance-roles", ",".join(roles),
            "--cabinets", str(count), "--automatic-network", "--play-audio",
@@ -209,13 +166,8 @@ def main():
             saved = dict(re.findall(r'^([^\s=]+) = "([^"\n]*)"$', path.read_text(), re.M))
             saved = {key: value for key, value in saved.items()
                      if not key.startswith(("sm2_automatic_network_", "sm2_linked_cabinets_"))}
-        if openscreamer:                # everybody plays the host's version of the game
-            saved = {key: value for key, value in saved.items() if not key.startswith("openscreamer_version_")
-                     } | {key: value for key, value in options.get("host", saved).items()
-                          if key.startswith("openscreamer_version_")}
-        else:
-            saved[f"sm2_linked_cabinets_{game}"] = "-1" if count == 1 else str(count)
-        if preset is not None and not openscreamer:
+        saved[f"sm2_linked_cabinets_{game}"] = "-1" if count == 1 else str(count)
+        if preset is not None:
             saved[f"sm2_automatic_network_{game}"] = preset
         options[role] = saved
     path = run / "options.json"
@@ -230,8 +182,7 @@ def main():
     (run / "command.json").write_text(json.dumps(cmd, indent=2) + "\n")
     print("Session:", session, flush=True)
     for game, preset, pad in entries:
-        role = "" if openscreamer else f"ANRS {preset}, "
-        print(f"  {game}: {role}gamepad {pad if pad is not None else 'none'}", flush=True)
+        print(f"  {game}: ANRS {preset}, gamepad {pad if pad is not None else 'none'}", flush=True)
     process = subprocess.Popen(cmd)
     try:
         return process.wait()
