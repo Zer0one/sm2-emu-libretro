@@ -74,6 +74,37 @@ Power Sled Relay Audio On Master is independent of running a Relay instance.
 Disable it on Master when the separate Relay should supply the soundtrack.
 Standalone Mode takes effect only with Linked Cabinets disabled.
 
+## OpenScreamer
+
+The same launcher runs the OpenScreamer core's network game. The names
+`screamer`, `screamer2` and `screamerrally` select it, with the same
+`name[:ANRS[:GAMEPAD]]` syntax, `--cabinets`, session, pads, windows, port,
+`--seconds`, `--dry-run` and `--capture-screenshots`.
+
+```sh
+# Two copies of Screamer Rally, pads 1 and 2.
+python3 scripts/launch-linked-cabinets.py --game screamerrally --cabinets 2
+
+# Two copies without a gamepad: the keyboard goes to the window in front.
+python3 scripts/launch-linked-cabinets.py --game screamerrally:: --cabinets 2
+```
+
+- At most 8 players in Screamer, 4 in Screamer 2, 6 in Rally, all in one game:
+  neither two of the three nor one of them with an SM2 set.
+- The default core is `openscreamer_libretro.dylib` in RetroArch's cores folder.
+  `--core` and `--rom-dir` replace the defaults.
+- Content is looked for in `--rom-dir`, then in its folder of the game's name
+  (`Screamer 2`, `screamer2`): `Screamer 2.openscreamer`, `.zip`, `.cue`, `.chd`,
+  or one disc image named like `Screamer 2 (Italy).cue`.
+- ANRS, `--relay` and `--system-assets` are SM2's: ignored, each with a message.
+  No `sm2_` option is written.
+- Every instance starts with the host's version of the game. Saves (settings,
+  records, replays) and Core Options are resumed for each instance as above.
+- The launcher connects the frontends. The game is started by hand: GIOCO IN RETE
+  in each window (in Screamer 2 and Rally under MULTIPLAYER), then Enter in one
+  when the list shows everybody. `roster_ready` in `result.json` says that the
+  cores were connected, not that a race was driven.
+
 ## Controllers And Isolation
 
 On macOS, pad IDs refer to the alphabetically sorted physical HID device names
